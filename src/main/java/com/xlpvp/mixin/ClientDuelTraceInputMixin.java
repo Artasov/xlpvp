@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.xlpvp.client.ArenaPearlClient;
 import com.xlpvp.client.ClientDuelTraceView;
 import com.xlpvp.client.ClassicPvpInput;
 import com.xlpvp.trace.ClientDuelTrace;
@@ -61,7 +62,7 @@ public abstract class ClientDuelTraceInputMixin {
         Minecraft game = (Minecraft) (Object) this;
         ClassicPvpInput.Click click = xlpvp$consumedAttack;
         xlpvp$consumedAttack = null;
-        EntityHitResult recovered = ClassicPvpInput.recoverPlayerPick(game, click);
+        EntityHitResult recovered = ArenaPearlClient.refreshAttackPick(game) ? null : ClassicPvpInput.recoverPlayerPick(game, click);
         if (recovered == null) return attack.call();
         HitResult originalHit = game.hitResult;
         Entity originalEntity = game.crosshairPickEntity;

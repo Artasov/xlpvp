@@ -1,5 +1,6 @@
 package com.xlpvp.mixin;
 
+import com.xlpvp.main.ArenaPearlTracking;
 import com.xlpvp.main.ArenaTracking;
 import java.util.function.Consumer;
 import net.minecraft.network.protocol.Packet;
@@ -18,11 +19,12 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ServerEntity.class)
-public abstract class ServerArenaTrackingMixin {
+public abstract class ServerArenaTrackingMixin implements ArenaPearlTracking.PositionSender {
     @Shadow @Final private Entity entity;
     @Shadow @Final @Mutable private int updateInterval;
     @Shadow @Final private VecDeltaCodec positionCodec;
     @Shadow private int teleportDelay;
+    @Shadow public abstract void sendChanges();
     @Unique private boolean xlpvp$arenaPlayer;
 
     @Inject(method = "<init>", at = @At("RETURN"))
@@ -38,7 +40,20 @@ public abstract class ServerArenaTrackingMixin {
         var pos = entity.trackingPosition();
         if (ArenaTracking.isDiscontinuous(positionCodec.getBase(), pos.x, pos.y, pos.z)) {
             // Use the vanilla absolute branch, which also updates the delta baseline.
-            teleportDelay = 400;
+            teleportDelay = Math.max(teleportDelay, 400);
+        }
+    }
+
+    @Override
+    public void xlpvp$sendPearlPosition() {
+        boolean hadImpulse = entity.hasImpulse;
+        // Arclight can skip a second tracking update in the same tick unless the entity has an impulse.
+        entity.hasImpulse = true;
+        teleportDelay = 401;
+        try {
+            sendChanges();
+        } finally {
+            entity.hasImpulse = hadImpulse;
         }
     }
 }

@@ -3,15 +3,20 @@
   "package": "com.xlpvp.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "ChunkMapPearlTrackingAccessor",
     "ClassicFishingCastMixin",
     "ClientDuelTraceInteractAccessor",
     "DuelTraceConnectionMixin",
     "DuelTracePacketUtilsMixin",
+    "EnderPearlDamageMixin",
+    "EnderPearlTrackingMixin",
     "FishingHookMixin",
+    "LivingEntityHurtAccessor",
     "LivingEntitySprintMixin",
     "PlayerAttackMixin",
     "PlayerFireContactMixin",
-    "ServerArenaTrackingMixin"
+    "ServerArenaTrackingMixin",
+    "TrackedEntityPearlPositionAccessor"
   ],
   "client": [
     "ClassicPvpKeyMappingMixin",

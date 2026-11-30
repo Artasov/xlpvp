@@ -56,6 +56,11 @@ public final class ClassicPvpInput {
         pending.clear();
     }
 
+    public static void invalidateAim() {
+        pending.clear();
+        lastFrame = null;
+    }
+
     public static boolean canIgnoreMissTime(Minecraft game) {
         return canAttack(game.player) && game.hitResult instanceof EntityHitResult hit && canHitPlayer(game.player, hit);
     }

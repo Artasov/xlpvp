@@ -5,6 +5,8 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalBooleanRef;
+import com.xlpvp.client.ArenaPearlClient;
+import com.xlpvp.client.ClassicPvpInput;
 import com.xlpvp.main.ArenaTracking;
 import com.xlpvp.trace.ClientDuelTrace;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -35,11 +37,12 @@ public abstract class ClientArenaTrackingMixin {
     private void xlpvp$applyArenaAbsolutePosition(Entity entity, double x, double y, double z, float yaw, float pitch,
                                                 int steps, Operation<Void> lerp,
                                                 @Share("xlpvp$discontinuous") LocalBooleanRef discontinuous) {
-        if (discontinuous.get()) {
-            xlpvp$traceArenaTrack(entity, x, y, z, 0, "snap");
-            entity.absMoveTo(x, y, z, yaw, pitch);
-            entity.setOldPosAndRot();
+        boolean pearl = ArenaPearlClient.shouldSnap(entity, true);
+        if (discontinuous.get() || pearl) {
+            xlpvp$traceArenaTrack(entity, x, y, z, 0, pearl ? "pearl_snap" : "snap");
+            ArenaPearlClient.snapPosition(entity, x, y, z, yaw, pitch);
             lerp.call(entity, x, y, z, yaw, pitch, 0);
+            if (pearl) ClassicPvpInput.invalidateAim();
         } else {
             int smoothing = xlpvp$isArenaRemotePlayer(entity) ? xlpvp$ARENA_SMOOTHING_TICKS : steps;
             xlpvp$traceArenaTrack(entity, x, y, z, smoothing, "absolute");
@@ -52,6 +55,13 @@ public abstract class ClientArenaTrackingMixin {
     private void xlpvp$applyArenaRelativePosition(Entity entity, double x, double y, double z, float yaw,
                                                 float pitch, int steps, Operation<Void> lerp,
                                                 @Local(argsOnly = true) ClientboundMoveEntityPacket packet) {
+        if (ArenaPearlClient.shouldSnap(entity, false)) {
+            if (packet.hasPosition()) xlpvp$traceArenaTrack(entity, x, y, z, 0, "pearl_snap_relative");
+            ArenaPearlClient.snapPosition(entity, x, y, z, yaw, pitch);
+            lerp.call(entity, x, y, z, yaw, pitch, 0);
+            ClassicPvpInput.invalidateAim();
+            return;
+        }
         int smoothing = xlpvp$isArenaRemotePlayer(entity) ? xlpvp$ARENA_SMOOTHING_TICKS : steps;
         if (packet.hasPosition()) xlpvp$traceArenaTrack(entity, x, y, z, smoothing, "relative");
         lerp.call(entity, x, y, z, yaw, pitch, smoothing);
