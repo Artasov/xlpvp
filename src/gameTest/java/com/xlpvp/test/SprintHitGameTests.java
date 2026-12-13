@@ -5,6 +5,11 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.item.ItemStack;
@@ -20,6 +25,21 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("xlpvp")
 @PrefixGameTestTemplate(false)
 public final class SprintHitGameTests {
+    @GameTest(template = "empty")
+    public static void mobHitsKeepSprintAndMovement(GameTestHelper test) {
+        var attacker = test.makeMockServerPlayerInLevel();
+        attacker.setGameMode(GameType.SURVIVAL);
+        // Keep both hits fully charged even when the mock player's attack ticker is zero.
+        attacker.getAttribute(Attributes.ATTACK_SPEED).setBaseValue(40.0);
+        var zombie = test.spawnWithNoFreeWill(EntityType.ZOMBIE, 1, 1, 1);
+        var dragon = new EnderDragon(EntityType.ENDER_DRAGON, test.getLevel());
+
+        attacker.setSprinting(true);
+        checkMobSprintHit(test, attacker, zombie, zombie);
+        checkMobSprintHit(test, attacker, dragon.head, dragon);
+        test.succeed();
+    }
+
     @GameTest(template = "empty")
     public static void sprintBonusAppliesOncePerSprint(GameTestHelper test) {
         var attacker = test.makeMockServerPlayerInLevel();
@@ -128,6 +148,22 @@ public final class SprintHitGameTests {
 
     private static void rodImpact(FishingHook hook, Player victim) {
         FishingRodKnockbackHandler.onBobberImpact(new ProjectileImpactEvent(hook, new EntityHitResult(victim)));
+    }
+
+    private static void checkMobSprintHit(GameTestHelper test, Player attacker, Entity hitbox, LivingEntity victim) {
+        attacker.setPos(test.absoluteVec(new Vec3(1.5, 1.0, 1.5)));
+        hitbox.setPos(attacker.position().add(0, 0, 1.5));
+        Vec3 movement = new Vec3(0.2, 0.1, 0.3);
+        attacker.setDeltaMovement(movement);
+        float health = victim.getHealth();
+
+        test.assertTrue(attacker.isSprinting() && attacker.getAttackStrengthScale(0.5F) > 0.9F,
+            "Expected a fully charged sprint hit");
+        attacker.attack(hitbox);
+
+        test.assertTrue(victim.getHealth() < health, "Sprint hit did not damage the mob");
+        test.assertTrue(attacker.isSprinting(), "Mob hit reset the attacker's sprint");
+        test.assertTrue(attacker.getDeltaMovement().equals(movement), "Mob hit slowed the attacker");
     }
 
     private static void checkImpulse(GameTestHelper test, Player attacker, double horizontal, double vertical, String scenario) {
