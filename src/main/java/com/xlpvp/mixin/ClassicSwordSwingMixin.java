@@ -48,16 +48,17 @@ public abstract class ClassicSwordSwingMixin {
         if (player.isUsingItem() && player.getUsedItemHand() == hand) return false;
 
         // The interpolated vanilla swing clock keeps haste and repeated attacks in sync.
-        // Bring the edge across early, then return along a slightly lower arc.
+        // A repeated attack can restart halfway through the swing. By then the
+        // blade should already be halfway back on the wielding side.
         float side = arm == HumanoidArm.RIGHT ? 1 : -1;
-        float phase = swing * (1.55F - .55F * swing);
-        float cut = Mth.sin(phase * Mth.PI);
+        float phase = swing * (2 - swing);
+        float cut = Mth.square(Mth.sin(phase * Mth.PI));
         float lift = cut * (.072F + .068F * Mth.cos(phase * Mth.PI));
         applyItemArmTransform(pose, arm, equip);
-        pose.translate(-side * .29F * cut, lift, -.105F * cut);
+        pose.translate(-side * .15F * cut, lift, -.105F * cut);
         pose.mulPose(Axis.YP.rotationDegrees(-side * 8 * cut));
         pose.mulPose(Axis.XP.rotationDegrees(-23 * cut));
-        pose.mulPose(Axis.ZP.rotationDegrees(side * 48 * cut));
+        pose.mulPose(Axis.ZP.rotationDegrees(side * 37 * cut));
         // Roll around the raised blade so flat handheld models show their face at contact.
         pose.mulPose(Axis.YP.rotationDegrees(side * 28 * cut));
         return true;
