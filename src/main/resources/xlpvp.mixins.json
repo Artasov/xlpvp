@@ -20,6 +20,7 @@
   ],
   "client": [
     "ClassicPvpKeyMappingMixin",
+    "ClassicSwordSwingMixin",
     "ClientArenaTrackingMixin",
     "ClientDuelTraceConnectionMixin",
     "ClientDuelTraceInputMixin",
