@@ -20,6 +20,8 @@
   ],
   "client": [
     "ClassicPvpKeyMappingMixin",
+    "ClassicSneakCameraMixin",
+    "ClassicSneakPlayerRendererMixin",
     "ClassicSwordSwingMixin",
     "ClientArenaTrackingMixin",
     "ClientDuelTraceConnectionMixin",
