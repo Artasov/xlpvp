@@ -19,13 +19,17 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /** Server-only observations. The Bukkit bridge calls start/end on the server thread. */
@@ -33,7 +37,9 @@ import java.util.concurrent.TimeUnit;
 public final class DuelTrace {
     private DuelTrace() {}
 
-    private static volatile Recording current;
+    // Packet hooks read the actor index off the server thread. Registration and removal are serialized.
+    private static final Map<UUID, Recording> BY_DUEL = new ConcurrentHashMap<>();
+    private static final Map<UUID, Recording> BY_ACTOR = new ConcurrentHashMap<>();
     private record LastFile(UUID duel, Path path, String reason) {}
     private static volatile LastFile last;
     private static long tickStart;
@@ -43,24 +49,27 @@ public final class DuelTrace {
     }
 
     public static boolean duelActive(Player player) {
-        Recording r = current;
-        return r != null && player instanceof ServerPlayer && r.contains(player.getUUID());
+        return player instanceof ServerPlayer && BY_ACTOR.containsKey(player.getUUID());
     }
 
     public static boolean pair(Player player, Entity other) {
-        Recording r = current;
-        return (r != null && player instanceof ServerPlayer && other instanceof ServerPlayer
-                && player != other && r.contains(player.getUUID()) && r.contains(other.getUUID()))
-                || ArenaCombatTrace.pair(player, other);
+        if (!(player instanceof ServerPlayer) || !(other instanceof ServerPlayer) || player == other) return false;
+        Recording r = BY_ACTOR.get(player.getUUID());
+        return r != null ? r == BY_ACTOR.get(other.getUUID()) : ArenaCombatTrace.pair(player, other);
     }
 
-    public static synchronized String start(UUID duel, UUID first, UUID second, String kit) {
-        if (current != null) {
-            if (current.duel.equals(duel)) return "Запись уже идёт: " + current.path.getFileName();
-            throw new IllegalStateException("Уже записывается другая дуэль.");
-        }
+    public static String start(UUID duel, UUID first, UUID second, String kit) {
+        return start(duel, first, second, kit, -1);
+    }
+
+    public static synchronized String start(UUID duel, UUID first, UUID second, String kit, int botPercent) {
         MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
         if (server == null || !server.isSameThread()) throw new IllegalStateException("Сервер ещё не готов.");
+        Recording existing = BY_DUEL.get(duel);
+        if (existing != null) return "Запись уже идёт: " + existing.path.getFileName();
+        if (BY_ACTOR.containsKey(first) || BY_ACTOR.containsKey(second)) {
+            throw new IllegalStateException("Участник уже занят в другой записываемой дуэли.");
+        }
         ServerPlayer a = server.getPlayerList().getPlayer(first);
         ServerPlayer b = server.getPlayerList().getPlayer(second);
         ServerPlayer levelActor = null;
@@ -71,18 +80,19 @@ public final class DuelTrace {
             b = levelActor = participant;
         }
         if (a == null || b == null || first.equals(second)) throw new IllegalStateException("Оба участника должны быть в игре.");
+        UUID trace = UUID.randomUUID();
+        Instant time = Instant.now();
+        String firstName = a.getGameProfile().getName();
+        String secondName = botPercent >= 0 ? "Бот-" + botPercent + "%" : b.getGameProfile().getName();
+        Path file = null;
         try {
-            Path dir = Files.createDirectories(FMLPaths.GAMEDIR.get().resolve("logs/duel-traces"));
-            var attrs = dir.getFileSystem().supportedFileAttributeViews().contains("posix")
-                    ? new java.nio.file.attribute.FileAttribute<?>[]{PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))}
-                    : new java.nio.file.attribute.FileAttribute<?>[0];
-            String prefix = Instant.now().toString().replace(':', '-') + "_" + duel + "_";
-            Path file = Files.createTempFile(dir, prefix, ".jsonl", attrs);
             JsonObject header = new JsonObject();
             header.addProperty("format", 1);
-            header.addProperty("utc", Instant.now().toString());
+            header.addProperty("utc", time.toString());
             header.addProperty("duel", duel.toString());
+            header.addProperty("trace", trace.toString());
             header.addProperty("kit", kit);
+            header.addProperty("botPercent", botPercent);
             JsonArray players = new JsonArray();
             for (ServerPlayer player : new ServerPlayer[]{a, b}) {
                 JsonObject entry = new JsonObject();
@@ -93,27 +103,37 @@ public final class DuelTrace {
                 players.add(entry);
             }
             header.add("players", players);
-            Recording r = new Recording(server, duel, first, second, levelActor, file);
-            header.addProperty("trace", r.trace.toString());
+            file = DuelTraceFiles.create(directory(), false, time, firstName, secondName, kit, trace);
+            Recording r = new Recording(server, duel, trace, first, second, levelActor, file);
             r.append("start", header);
             r.worker.start();
-            current = r;
-            r.signalClients(true);
+            BY_DUEL.put(duel, r);
+            BY_ACTOR.put(first, r);
+            BY_ACTOR.put(second, r);
+            r.startClients(time, firstName, secondName, kit);
             return "Запись начата: logs/duel-traces/" + file.getFileName();
         } catch (IOException ex) {
+            if (file != null) DuelTraceFiles.closed(file);
             LogUtils.getLogger().error("Could not open duel trace", ex);
             throw new IllegalStateException("Не удалось открыть файл записи.", ex);
         }
     }
 
+    private static Path directory() {
+        return FMLPaths.GAMEDIR.get().resolve("logs/duel-traces");
+    }
+
+    public static List<String> list() {
+        return DuelTraceFiles.list(directory());
+    }
+
     public static boolean isRecording(UUID duel) {
-        Recording r = current;
-        return r != null && r.duel.equals(duel);
+        return BY_DUEL.containsKey(duel);
     }
 
     public static String status(UUID duel) {
-        Recording r = current;
-        if (r != null && r.duel.equals(duel)) return "Идёт запись: logs/duel-traces/" + r.path.getFileName();
+        Recording r = BY_DUEL.get(duel);
+        if (r != null) return "Идёт запись: logs/duel-traces/" + r.path.getFileName();
         LastFile file = last;
         if (file != null && file.duel().equals(duel)) {
             return "Запись завершена (" + file.reason() + "): logs/duel-traces/" + file.path().getFileName();
@@ -122,8 +142,8 @@ public final class DuelTrace {
     }
 
     public static void marker(UUID duel, String kind, String detail) {
-        Recording r = current;
-        if (r != null && r.duel.equals(duel)) {
+        Recording r = BY_DUEL.get(duel);
+        if (r != null) {
             JsonObject fields = new JsonObject();
             fields.addProperty("detail", detail);
             r.append(kind, fields);
@@ -131,26 +151,28 @@ public final class DuelTrace {
     }
 
     public static synchronized void end(UUID duel, String reason) {
-        Recording r = current;
-        if (r != null && r.duel.equals(duel)) {
+        Recording r = BY_DUEL.remove(duel);
+        if (r != null) {
+            for (UUID player : r.players) BY_ACTOR.remove(player, r);
             r.finish(reason);
             last = new LastFile(duel, r.path, reason);
-            current = null;
-            r.server.executeIfPossible(() -> r.signalClients(false));
+            if (r.server.isSameThread()) r.stopClients();
+            else r.server.executeIfPossible(r::stopClients);
         }
     }
 
     static void clientReady(ServerPlayer player, UUID trace) {
-        Recording r = current;
-        if (r != null && r.trace.equals(trace) && r.contains(player.getUUID()) && r.ready.add(player.getUUID())) {
+        Recording r = BY_ACTOR.get(player.getUUID());
+        if (r != null && r.trace.equals(trace) && r.ready.add(player.getUUID())) {
+            DuelTraceFiles.clientReady(r.path);
             event(player, null, "client_trace_ready", "trace", trace);
         }
     }
 
     public static void event(Player actor, Entity target, String kind, Object... keyValues) {
-        Recording r = current;
         if (!(actor instanceof ServerPlayer)) return;
-        if (r == null || !r.contains(actor.getUUID())) {
+        Recording r = BY_ACTOR.get(actor.getUUID());
+        if (r == null) {
             ArenaCombatTrace.event(actor, target, kind, keyValues);
             return;
         }
@@ -169,21 +191,24 @@ public final class DuelTrace {
 
     @SubscribeEvent
     public static void tickStart(ServerTickEvent.Pre e) {
-        if (current != null) tickStart = System.nanoTime();
+        if (!BY_DUEL.isEmpty()) tickStart = System.nanoTime();
     }
 
     @SubscribeEvent
     public static void tickEnd(ServerTickEvent.Post e) {
-        Recording r = current;
-        if (r == null) return;
+        if (BY_DUEL.isEmpty()) return;
         long now = System.nanoTime();
+        for (Recording recording : BY_DUEL.values()) sample(recording, now);
+    }
+
+    private static void sample(Recording r, long now) {
         JsonObject tick = new JsonObject();
         if (tickStart >= r.start) tick.addProperty("work_us", (now - tickStart) / 1000);
         if (r.previousTick != 0) tick.addProperty("interval_us", (now - r.previousTick) / 1000);
         r.previousTick = now;
         r.append("tick", tick);
         for (UUID id : r.players) {
-            ServerPlayer p = e.getServer().getPlayerList().getPlayer(id);
+            ServerPlayer p = r.server.getPlayerList().getPlayer(id);
             if (p == null && r.levelActor != null && r.levelActor.getUUID().equals(id) && !r.levelActor.isRemoved()) {
                 p = r.levelActor;
             }
@@ -199,14 +224,13 @@ public final class DuelTrace {
 
     @SubscribeEvent
     public static void onShutdown(ServerStoppingEvent e) {
-        Recording r = current;
-        if (r != null) end(r.duel, "server_stopping");
+        for (UUID duel : List.copyOf(BY_DUEL.keySet())) end(duel, "server_stopping");
     }
 
     private static final class Recording {
         final MinecraftServer server;
         final UUID duel;
-        final UUID trace = UUID.randomUUID();
+        final UUID trace;
         final UUID[] players;
         final Set<UUID> ready = new HashSet<>();
         final ServerPlayer levelActor;
@@ -220,24 +244,41 @@ public final class DuelTrace {
         long dropped;
         volatile String endReason;
 
-        Recording(MinecraftServer server, UUID duel, UUID a, UUID b, ServerPlayer levelActor, Path file) throws IOException {
+        Recording(MinecraftServer server, UUID duel, UUID trace, UUID a, UUID b, ServerPlayer levelActor, Path file) throws IOException {
             this.server = server;
             this.duel = duel;
+            this.trace = trace;
             players = new UUID[]{a, b};
             this.levelActor = levelActor;
             path = file;
-            out = Files.newBufferedWriter(file);
+            out = Files.newBufferedWriter(file, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             worker = new Thread(this::write, "xlpvp-duel-trace");
         }
 
-        boolean contains(UUID id) { return players[0].equals(id) || players[1].equals(id); }
-
-        void signalClients(boolean start) {
+        void startClients(Instant time, String first, String second, String kit) {
             for (int i = 0; i < players.length; i++) {
                 ServerPlayer player = server.getPlayerList().getPlayer(players[i]);
                 if (player == null) continue;
-                boolean sent = new DuelTracePackets.Control(trace, duel, players[1 - i], start).sendTo(player);
-                if (start) event(player, null, "client_trace_requested", "supported", sent);
+                var control = new DuelTracePackets.Control(trace, duel, players[1 - i], true);
+                boolean sent = false;
+                try {
+                    sent = new DuelTracePackets.NamedStart(control, time.toEpochMilli(), first, second, kit).sendTo(player);
+                } catch (RuntimeException ex) {
+                    LogUtils.getLogger().warn("Could not request client trace {}", trace, ex);
+                }
+                event(player, null, "client_trace_requested", "supported", sent);
+            }
+        }
+
+        void stopClients() {
+            for (int i = 0; i < players.length; i++) {
+                ServerPlayer player = server.getPlayerList().getPlayer(players[i]);
+                if (player == null) continue;
+                try {
+                    new DuelTracePackets.Control(trace, duel, players[1 - i], false).sendTo(player);
+                } catch (RuntimeException ex) {
+                    LogUtils.getLogger().warn("Could not stop client trace {}", trace, ex);
+                }
             }
         }
 
@@ -274,6 +315,7 @@ public final class DuelTrace {
                 }
                 JsonObject footer = new JsonObject();
                 footer.addProperty("reason", endReason);
+                footer.addProperty("clientTraceReady", !ready.isEmpty());
                 footer.addProperty("dropped", dropped);
                 footer.add("combat_counts_by_actor", combatCounts);
                 stamp("end", footer);
@@ -282,10 +324,12 @@ public final class DuelTrace {
             } catch (IOException | InterruptedException ex) {
                 LogUtils.getLogger().error("Duel trace write failed: {}", path, ex);
                 synchronized (DuelTrace.class) {
-                    if (current == this) end(duel, "write_failed");
+                    if (BY_DUEL.get(duel) == this) end(duel, "write_failed");
                     if (last != null && path.equals(last.path())) last = new LastFile(duel, path, "ошибка записи");
                 }
                 if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+            } finally {
+                DuelTraceFiles.closed(path);
             }
         }
 

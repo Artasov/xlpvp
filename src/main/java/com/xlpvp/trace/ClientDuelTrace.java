@@ -21,7 +21,9 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -45,14 +47,20 @@ public final class ClientDuelTrace {
     }
 
     static void control(DuelTracePackets.Control signal) {
-        control(signal.trace(), signal.duel(), signal.opponent(), "duel", signal.start());
+        control(signal.trace(), signal.duel(), signal.opponent(), "duel", signal.start(), null);
+    }
+
+    static void control(DuelTracePackets.NamedStart signal) {
+        var request = signal.control();
+        control(request.trace(), request.duel(), request.opponent(), signal.kit(), request.start(), signal);
     }
 
     static void control(DuelTracePackets.ArenaControl signal) {
-        control(signal.match(), signal.match(), null, signal.mode(), signal.start());
+        control(signal.match(), signal.match(), null, signal.mode(), signal.start(), null);
     }
 
-    private static void control(UUID trace, UUID match, UUID opponent, String mode, boolean start) {
+    private static void control(UUID trace, UUID match, UUID opponent, String mode, boolean start,
+                                DuelTracePackets.NamedStart details) {
         Recording recording = current;
         boolean duel = opponent != null;
         String relativeDirectory = duel ? "logs/duel-traces" : "logs/arena-traces";
@@ -64,21 +72,39 @@ public final class ClientDuelTrace {
         var player = Minecraft.getInstance().player;
         if (player == null || recording != null && recording.trace.equals(trace)) return;
         stop("replaced");
+        Path file = null;
         try {
             Path directory = Files.createDirectories(FMLPaths.GAMEDIR.get().resolve(relativeDirectory));
-            Path file = Files.createTempFile(directory, "client-" + trace + "-", ".jsonl");
+            if (duel) {
+                Instant time = details != null ? Instant.ofEpochMilli(details.startedAt()) : Instant.now();
+                String first = details != null ? details.first() : player.getGameProfile().getName();
+                String second = details != null ? details.second() : opponentName(opponent);
+                file = DuelTraceFiles.create(directory, true, time, first, second, mode, trace);
+            } else {
+                file = Files.createTempFile(directory, "client-" + trace + "-", ".jsonl");
+            }
             Recording next = new Recording(trace, opponent, player.level().dimension(), file);
             current = next;
             event("start", "format", 1, "utc", Instant.now(), "trace", trace, duel ? "duel" : "matchId", match,
-                    "mode", mode, "actor", player.getUUID(), "opponent", opponent);
+                    "mode", mode, "actor", player.getUUID(), "opponent", opponent,
+                    "first", details != null ? details.first() : null, "second", details != null ? details.second() : null);
             next.worker.start();
             event("trace_ready", "trace", trace);
             PacketDistributor.sendToServer(new DuelTracePackets.Ready(trace));
-            player.displayClientMessage(Component.literal("Клиентская запись боя: " + relativeDirectory + "/" + file.getFileName()), false);
+            if (!duel) {
+                player.displayClientMessage(Component.literal("Клиентская запись боя: " + relativeDirectory + "/" + file.getFileName()), false);
+            }
         } catch (IOException error) {
+            if (duel && file != null) DuelTraceFiles.closed(file);
             LogUtils.getLogger().error("Could not open client duel trace", error);
             player.displayClientMessage(Component.literal("Не удалось открыть файл клиентской записи боя."), false);
         }
+    }
+
+    private static String opponentName(UUID opponent) {
+        var connection = Minecraft.getInstance().getConnection();
+        var info = connection == null ? null : connection.getPlayerInfo(opponent);
+        return info == null ? opponent.toString().substring(0, 8) : info.getProfile().getName();
     }
 
     @SubscribeEvent
@@ -149,7 +175,7 @@ public final class ClientDuelTrace {
             this.opponent = opponent;
             this.dimension = dimension;
             this.path = path;
-            out = Files.newBufferedWriter(path);
+            out = Files.newBufferedWriter(path, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             worker = new Thread(this::write, "xlpvp-client-duel-trace");
         }
 
@@ -196,6 +222,8 @@ public final class ClientDuelTrace {
                 finish("write_failed");
                 LogUtils.getLogger().error("Client duel trace write failed: {}", path, error);
                 if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+            } finally {
+                if (opponent != null) DuelTraceFiles.closed(path);
             }
         }
     }

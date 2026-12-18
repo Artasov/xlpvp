@@ -121,6 +121,17 @@ configurations {
 }
 
 dependencies {
+    testImplementation 'com.google.code.gson:gson:2.10.1'
+}
+
+tasks.register('duelTraceFilesTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.xlpvp.trace.DuelTraceFilesTest'
+}
+
+tasks.named('check') {
+    dependsOn 'duelTraceFilesTest'
 }
 
 // This block of code expands all declared replace properties in the specified resource targets.

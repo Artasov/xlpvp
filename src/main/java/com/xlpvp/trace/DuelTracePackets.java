@@ -37,6 +37,28 @@ public final class DuelTracePackets {
         }
     }
 
+    /** Negotiate metadata separately so clients with the original Control codec can still record. */
+    public record NamedStart(Control control, long startedAt, String first, String second, String kit)
+            implements CustomPacketPayload {
+        private static final Type<NamedStart> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Core.MODID, "duel_trace_start"));
+        private static final StreamCodec<ByteBuf, NamedStart> CODEC = StreamCodec.composite(
+                Control.CODEC, NamedStart::control,
+                ByteBufCodecs.VAR_LONG, NamedStart::startedAt,
+                ByteBufCodecs.stringUtf8(64), NamedStart::first,
+                ByteBufCodecs.stringUtf8(64), NamedStart::second,
+                ByteBufCodecs.stringUtf8(64), NamedStart::kit,
+                NamedStart::new);
+
+        @Override public Type<NamedStart> type() { return TYPE; }
+
+        boolean sendTo(ServerPlayer player) {
+            if (!player.connection.isAcceptingMessages()) return false;
+            if (!player.connection.hasChannel(TYPE)) return control.sendTo(player);
+            player.connection.send(this);
+            return true;
+        }
+    }
+
     public record ArenaControl(UUID match, String mode, boolean start) implements CustomPacketPayload {
         private static final Type<ArenaControl> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Core.MODID, "arena_trace_control"));
         private static final StreamCodec<ByteBuf, ArenaControl> CODEC = StreamCodec.composite(
@@ -65,6 +87,7 @@ public final class DuelTracePackets {
     public static void register(RegisterPayloadHandlersEvent event) {
         event.registrar("1").optional()
                 .playToClient(Control.TYPE, Control.CODEC, (signal, context) -> ClientDuelTrace.control(signal))
+                .playToClient(NamedStart.TYPE, NamedStart.CODEC, (signal, context) -> ClientDuelTrace.control(signal))
                 .playToClient(ArenaControl.TYPE, ArenaControl.CODEC, (signal, context) -> ClientDuelTrace.control(signal))
                 .playToServer(Ready.TYPE, Ready.CODEC, (ready, context) -> {
                     if (context.player() instanceof ServerPlayer player) {
