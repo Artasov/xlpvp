@@ -12,6 +12,7 @@ import net.minecraft.world.entity.player.Player;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
@@ -121,6 +122,11 @@ public final class DuelTrace {
 
     private static Path directory() {
         return FMLPaths.GAMEDIR.get().resolve("logs/duel-traces");
+    }
+
+    @SubscribeEvent
+    public static void onStartup(ServerAboutToStartEvent event) {
+        if (event.getServer().isDedicatedServer()) DuelTraceFiles.serverStarted(directory());
     }
 
     public static List<String> list() {
@@ -310,6 +316,7 @@ public final class DuelTrace {
                     }
                     if (System.nanoTime() - flushed >= 500_000_000L) {
                         out.flush();
+                        DuelTraceFiles.serverFlushed(path);
                         flushed = System.nanoTime();
                     }
                 }

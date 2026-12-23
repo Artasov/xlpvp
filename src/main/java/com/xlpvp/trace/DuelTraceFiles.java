@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 
 final class DuelTraceFiles {
     private static final int RETAIN = 100;
+    private static final long SERVER_BYTES = 200L * 1024 * 1024;
     private static final int FIELD_BYTES = 48;
     private static final int MAX_HEADER_BYTES = 8192;
     private static final int MAX_ACK_PREFIX_BYTES = 65536;
@@ -54,6 +55,9 @@ final class DuelTraceFiles {
     private static final Object FILE_MUTATION = new Object();
     private static final Object ROTATION = new Object();
     private static final Map<Path, Active> ACTIVE = new ConcurrentHashMap<>();
+    // Guarded by ROTATION. Only the server writer tracks growth between full scans.
+    private static Path serverDirectory;
+    private static long remainingBytes;
 
     private DuelTraceFiles() {}
 
@@ -79,8 +83,10 @@ final class DuelTraceFiles {
     static void closed(Path file) {
         Path path = file.toAbsolutePath().normalize();
         try {
+            Active recording;
             synchronized (FILE_MUTATION) {
-                if (ACTIVE.remove(path) == null) return;
+                recording = ACTIVE.remove(path);
+                if (recording == null) return;
                 if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
                         && Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).size() == 0) {
                     Files.deleteIfExists(path);
@@ -88,11 +94,49 @@ final class DuelTraceFiles {
                 }
             }
             synchronized (ROTATION) {
-                prune(path.getParent());
+                if (recording.entry.client()) prune(path.getParent());
+                else pruneServer(path.getParent());
             }
         } catch (IOException e) {
             LOGGER.log(System.Logger.Level.WARNING, "Could not clean up duel trace files in " + path.getParent(), e);
         }
+    }
+
+    static void serverStarted(Path directory) {
+        try {
+            if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) return;
+            synchronized (ROTATION) {
+                pruneServer(directory.toRealPath());
+            }
+        } catch (IOException e) {
+            LOGGER.log(System.Logger.Level.WARNING, "Could not rotate server duel traces at startup", e);
+        }
+    }
+
+    // Called on the writer after flushing, never on the tick thread. Usually just one stat.
+    static void serverFlushed(Path file) {
+        try {
+            synchronized (ROTATION) {
+                Active recording = ACTIVE.get(file);
+                if (recording == null || recording.entry.client()) return;
+                if (!file.getParent().equals(serverDirectory)) {
+                    pruneServer(file.getParent());
+                    return;
+                }
+                // Active files alone exceed the limit. The next close will rescan.
+                if (remainingBytes < 0) return;
+                long bytes = size(file);
+                remainingBytes -= bytes - recording.countedBytes;
+                recording.countedBytes = bytes;
+                if (remainingBytes < 0) pruneServer(serverDirectory);
+            }
+        } catch (IOException e) {
+            LOGGER.log(System.Logger.Level.WARNING, "Could not check server duel trace size", e);
+        }
+    }
+
+    private static long size(Path file) throws IOException {
+        return Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).size();
     }
 
     static void clientReady(Path serverFile) {
@@ -117,6 +161,35 @@ final class DuelTraceFiles {
             LOGGER.log(System.Logger.Level.WARNING, "Could not list duel trace files in " + dir, e);
             return List.of();
         }
+    }
+
+    private static void pruneServer(Path dir) throws IOException {
+        List<Entry> records = entries(dir, false);
+        int count = records.size();
+        long free = SERVER_BYTES;
+        for (Entry record : records) {
+            long bytes = size(record.path());
+            free -= bytes;
+            Active recording = ACTIVE.get(record.path());
+            if (recording != null) recording.countedBytes = bytes;
+        }
+        for (Entry record : records.reversed()) {
+            if (count <= RETAIN && free >= 0) break;
+            Path path = record.path();
+            if (ACTIVE.containsKey(path)) continue;
+            // The writer may have closed while entries() was scanning. Check the header on disk.
+            if (!record.equals(readEntry(path, parseName(path.getFileName().toString())))) continue;
+            synchronized (FILE_MUTATION) {
+                if (ACTIVE.containsKey(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
+                long bytes = size(path);
+                if (Files.deleteIfExists(path)) {
+                    free += bytes;
+                    count--;
+                }
+            }
+        }
+        serverDirectory = dir;
+        remainingBytes = free;
     }
 
     private static void prune(Path dir) throws IOException {
@@ -321,6 +394,7 @@ final class DuelTraceFiles {
 
     private static final class Active {
         final Entry entry;
+        long countedBytes;
         volatile boolean clientReady;
 
         Active(Entry entry) {

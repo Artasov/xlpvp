@@ -4,6 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -32,11 +34,62 @@ public final class DuelTraceFilesTest {
             namingAndLiveList(home.resolve("naming"));
             oldAndNewAcknowledgments(home.resolve("list"));
             retentionAndParallelWriters(home.resolve("rotation"), home);
-            System.out.println("PASS naming, live list, legacy traces, ACK recovery, retention, concurrent writers and symlink protection");
+            serverBudget(home.resolve("budget"));
+            System.out.println("PASS naming, live list, legacy traces, ACK recovery, retention, concurrent writers, symlink protection and server byte quota");
         } finally {
             try (var files = Files.walk(home)) {
                 for (Path file : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(file);
             }
+        }
+    }
+
+    private static void serverBudget(Path dir) throws IOException {
+        long limit = 200L * 1024 * 1024;
+        DuelTraceFiles.serverStarted(dir);
+        check(!Files.exists(dir), "Startup created an unused directory");
+        Files.createDirectories(dir);
+        Path foreign = named(dir, TIME.minusSeconds(20), false, id(600));
+        Files.writeString(foreign, serverHeader(TIME.minusSeconds(20), id(601), -1));
+        Path client = named(dir, TIME.minusSeconds(15), true, id(602));
+        sparse(client, clientHeader(TIME.minusSeconds(15), id(602)), limit + 1);
+
+        // Recreate a previous process, including a trace interrupted before the final event.
+        Instant old = TIME.minusSeconds(10);
+        Path legacy = dir.resolve(old.toString().replace(':', '-') + "_" + DUEL + "_123456.jsonl");
+        sparse(legacy, serverHeader(old, id(603), -1), 4096);
+        Path middle = named(dir, TIME, false, id(604));
+        sparse(middle, serverHeader(TIME, id(604), -1), 8192);
+        Path newest = named(dir, TIME.plusSeconds(1), false, id(605));
+        sparse(newest, serverHeader(TIME.plusSeconds(1), id(605), -1), limit - 8192);
+        DuelTraceFiles.serverStarted(dir);
+        check(!Files.exists(legacy) && Files.exists(middle) && Files.exists(newest), "Startup failed to keep exactly 200 MiB");
+        DuelTraceFiles.serverStarted(dir);
+        check(Files.exists(middle), "Rotation at the exact limit was not idempotent");
+
+        Path active = DuelTraceFiles.create(dir, false, old, "Alice", "Bob", "Sword", id(606));
+        Files.writeString(active, serverHeader(old, id(606), -1), StandardOpenOption.WRITE);
+        DuelTraceFiles.serverFlushed(active);
+        check(Files.exists(active) && !Files.exists(middle) && Files.exists(newest), "Oldest active trace displaced or not counted");
+        Files.writeString(active, " ".repeat(8192 - (int) Files.size(active)), StandardOpenOption.APPEND);
+        DuelTraceFiles.serverFlushed(active);
+        DuelTraceFiles.serverFlushed(active);
+        check(Files.exists(newest), "Repeated flush double-counted active bytes");
+        Files.writeString(active, "\n", StandardOpenOption.APPEND);
+        DuelTraceFiles.serverFlushed(active);
+        check(Files.exists(active) && !Files.exists(newest), "One byte over the limit did not rotate the completed file");
+
+        Path huge = named(dir, TIME.plusSeconds(2), false, id(607));
+        sparse(huge, serverHeader(TIME.plusSeconds(2), id(607), -1), limit + 1);
+        DuelTraceFiles.closed(active);
+        check(!Files.exists(huge) && !Files.exists(active), "Oversized closed file survived or skipped older files");
+        check(Files.exists(foreign) && Files.size(client) == limit + 1, "Quota included client or mismatched content");
+    }
+
+    private static void sparse(Path file, String header, long bytes) throws IOException {
+        try (var out = FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, StandardOpenOption.SPARSE)) {
+            ByteBuffer prefix = StandardCharsets.UTF_8.encode(header);
+            while (prefix.hasRemaining()) out.write(prefix);
+            out.position(bytes - 1).write(ByteBuffer.wrap(new byte[]{'\n'}));
         }
     }
 
