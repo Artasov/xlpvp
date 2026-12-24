@@ -1,9 +1,13 @@
 package com.xlpvp.test;
 
+import com.mojang.authlib.GameProfile;
+import com.xlpvp.main.ClassicPvpHandler;
 import com.xlpvp.main.FishingRodKnockbackHandler;
+import java.util.UUID;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.core.registries.Registries;
+import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -18,6 +22,7 @@ import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.EntityHitResult;
+import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.event.entity.ProjectileImpactEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -25,6 +30,50 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("xlpvp")
 @PrefixGameTestTemplate(false)
 public final class SprintHitGameTests {
+    @GameTest(template = "empty")
+    public static void playerPacketsUseVanillaRangeLimit(GameTestHelper test) {
+        var attacker = test.makeMockServerPlayerInLevel();
+        attacker.setGameMode(GameType.SURVIVAL);
+        attacker.setPos(test.absoluteVec(new Vec3(1.5, 1, 1.5)));
+        var victim = test.makeMockPlayer(GameType.SURVIVAL);
+        double range = attacker.entityInteractionRange();
+        test.assertTrue(range == 3.0, "Survival reach changed");
+        double radius = victim.getBbWidth() / 2.0;
+        victim.setPos(attacker.position().add(0, 0, range + 1.0 + radius));
+        test.assertTrue(test.getLevel().addFreshEntity(victim), "Could not register packet target");
+        try {
+            var packet = ServerboundInteractPacket.createAttackPacket(victim, false);
+            float health = victim.getHealth();
+            attacker.connection.handleInteract(packet);
+            test.assertTrue(victim.getHealth() == health && !ClassicPvpHandler.canReachClassicTarget(attacker, victim),
+                    "Attack at the packet limit was allowed");
+
+            victim.setPos(attacker.position().add(0, 0, range + 0.87 + radius));
+            test.assertTrue(!attacker.canInteractWithEntity(victim.getBoundingBox(), 0.0),
+                    "Test needs a target outside the original reach");
+            attacker.connection.handleInteract(packet);
+            test.assertTrue(victim.getHealth() < health, "Server rejected a player still within packet range");
+        } finally {
+            victim.discard();
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void onlyConnectedPlayersGetToleranceAgainstPlayers(GameTestHelper test) {
+        var attacker = test.makeMockServerPlayerInLevel();
+        attacker.setGameMode(GameType.SURVIVAL);
+        attacker.setPos(test.absoluteVec(new Vec3(1.5, 1, 1.5)));
+        var mob = test.spawnWithNoFreeWill(EntityType.ZOMBIE, 1, 1, 1);
+        mob.setPos(attacker.position().add(0, 0, 3.8));
+        test.assertTrue(!ClassicPvpHandler.canReachClassicTarget(attacker, mob), "Extra reach against a mob");
+        var bot = new FakePlayer(test.getLevel(), new GameProfile(UUID.randomUUID(), "ReachBot"));
+        bot.setPos(attacker.position().add(0, 0, 3.8));
+        test.assertTrue(!ClassicPvpHandler.canReachClassicTarget(bot, attacker), "Extra reach for a bot");
+        test.assertTrue(ClassicPvpHandler.canReachClassicTarget(attacker, bot), "Player could not hit a moving bot");
+        test.succeed();
+    }
+
     @GameTest(template = "empty")
     public static void mobHitsKeepSprintAndMovement(GameTestHelper test) {
         var attacker = test.makeMockServerPlayerInLevel();

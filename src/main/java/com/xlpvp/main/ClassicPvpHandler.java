@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.xlpvp.Core;
 import com.xlpvp.trace.DuelTrace;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
@@ -28,7 +29,8 @@ public final class ClassicPvpHandler {
     /* ---------- 1. мгновенный удар ---------- */
 
     private static final double OLD_PVP_ATTACK_SPEED = 20.0D;
-    private static final double OLD_PVP_REACH_EXTRA = 0.0D;
+    // Same tolerance as ServerGamePacketListenerImpl.handleInteract in 1.21.1.
+    public static final double PACKET_RANGE_TOLERANCE = 1.0D;
     private static final long OLD_PVP_HIT_LOCK_TICKS = 10L;
 
     @SubscribeEvent
@@ -115,7 +117,7 @@ public final class ClassicPvpHandler {
         if (traced) {
             DuelTrace.event(attacker, target, "melee_attempt",
                     "distanceToBox", Math.sqrt(target.getBoundingBox().distanceToSqr(attacker.getEyePosition())),
-                    "reach", attacker.entityInteractionRange() + OLD_PVP_REACH_EXTRA,
+                    "reach", attacker.entityInteractionRange() + reachTolerance(attacker, target),
                     "sprinting", attacker.isSprinting(), "sprintUsed", USED_SPRINT.contains(attacker.getUUID()),
                     "usingItem", attacker.isUsingItem(), "weapon", attacker.getMainHandItem().getItem().toString(),
                     "attackStrength", attacker.getAttackStrengthScale(0.5F), "targetInvulnerableTicks", target.invulnerableTime);
@@ -143,7 +145,17 @@ public final class ClassicPvpHandler {
     }
 
     public static boolean canReachClassicTarget(Player player, LivingEntity target) {
-        return player.canInteractWithEntity(target.getBoundingBox(), OLD_PVP_REACH_EXTRA);
+        return player.canInteractWithEntity(target.getBoundingBox(), reachTolerance(player, target));
+    }
+
+    private static double reachTolerance(Player attacker, Entity target) {
+        // The client already picked a player within its normal reach. Mirror the packet
+        // limit here so direct calls remain bounded. Arena bots are absent from PlayerList.
+        if (target instanceof Player && attacker instanceof ServerPlayer sender
+                && sender.server.getPlayerList().getPlayer(sender.getUUID()) == sender) {
+            return PACKET_RANGE_TOLERANCE;
+        }
+        return 0.0D;
     }
 
     public static boolean isClassicPvpHitLocked(Player target) {

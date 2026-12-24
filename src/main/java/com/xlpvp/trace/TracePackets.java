@@ -2,6 +2,7 @@ package com.xlpvp.trace;
 
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
+import com.xlpvp.main.ClassicPvpHandler;
 import com.xlpvp.mixin.ClientDuelTraceInteractAccessor;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.*;
@@ -55,7 +56,7 @@ public final class TracePackets {
                     if (DuelTrace.duelActive(actor) && target != null && !DuelTrace.pair(actor, target)) return;
                     String gate = target == null ? "unresolved"
                             : !actor.serverLevel().getWorldBorder().isWithinBounds(target.blockPosition()) ? "world_border"
-                            : !actor.canInteractWithEntity(target.getBoundingBox(), 1.0) ? "interaction_range" : "open";
+                            : !actor.canInteractWithEntity(target.getBoundingBox(), ClassicPvpHandler.PACKET_RANGE_TOLERANCE) ? "interaction_range" : "open";
                     DuelTrace.event(actor, target, "in_attack", "netToMainUs", queueUs, "targetResolved", target != null,
                             "targetEntityId", ((ClientDuelTraceInteractAccessor) (Object) interact).xlpvp$targetId(),
                             "packetGate", gate, "pingMs", actor.connection.latency(),
