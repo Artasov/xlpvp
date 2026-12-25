@@ -22,7 +22,6 @@
     "ClassicPvpKeyMappingMixin",
     "ClassicSneakCameraMixin",
     "ClassicSneakPlayerRendererMixin",
-    "ClassicSwordSwingMixin",
     "ClientArenaTrackingMixin",
     "ClientDuelTraceConnectionMixin",
     "ClientDuelTraceInputMixin",
