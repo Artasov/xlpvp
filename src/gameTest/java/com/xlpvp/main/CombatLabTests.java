@@ -6,6 +6,10 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -14,6 +18,33 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("xlpvp")
 @PrefixGameTestTemplate(false)
 public final class CombatLabTests {
+    @GameTest(template = "empty")
+    public static void combinedResistance(GameTestHelper test) {
+        var player = test.makeMockServerPlayerInLevel();
+        player.setGameMode(GameType.SURVIVAL);
+        var attr = player.getAttribute(Attributes.KNOCKBACK_RESISTANCE);
+        var shoes = new AttributeModifier(ResourceLocation.parse("xlpvp:shoes"), 0.1, AttributeModifier.Operation.ADD_VALUE);
+        var chest = new AttributeModifier(ResourceLocation.parse("xlpvp:chest"), 1.2, AttributeModifier.Operation.ADD_VALUE);
+        attr.addTransientModifier(shoes);
+        test.assertTrue(Math.abs(ClassicPvpHandler.impulseFactor(player) - 0.9) < 1e-6, "Small modifier changed");
+        attr.addTransientModifier(chest);
+        test.assertTrue(attr.getValue() == 1 && player.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) == 0.2,
+                "Combined equipment cap not applied or raw modifiers mutated");
+        player.setOnGround(true);
+        player.setDeltaMovement(Vec3.ZERO);
+        player.knockback(0.4, 0, -1);
+        test.assertTrue(Math.abs(player.getDeltaMovement().z - 0.32) < 1e-6, "Vanilla resistance");
+        double factor = ClassicPvpHandler.impulseFactor(player);
+        var impulse = ClassicPvpHandler.duelImpulse(Vec3.ZERO, new Vec3(0, 0, 1), 0.4 * factor);
+        test.assertTrue(Math.abs(impulse.z - 0.32) < 1e-6 && Math.abs(impulse.y - 0.32) < 1e-6, "Duel resistance");
+        attr.removeModifier(chest.id());
+        test.assertTrue(Math.abs(ClassicPvpHandler.impulseFactor(player) - 0.9) < 1e-6, "Equipment removal");
+        var mob = EntityType.IRON_GOLEM.create(test.getLevel());
+        mob.getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(1.0);
+        test.assertTrue(ClassicPvpHandler.impulseFactor(mob) == 0, "Mob immunity");
+        test.succeed();
+    }
+
     @GameTest(template = "empty")
     public static void mirroredApproachesMovementAndLatency(GameTestHelper test) {
         ServerPlayer a = test.makeMockServerPlayerInLevel(), b = test.makeMockServerPlayerInLevel();
@@ -52,7 +83,7 @@ public final class CombatLabTests {
             var reverse = new DuelFeedback.Pair(a.getUUID(), b.getUUID(), (id,s)->{}, (id,d)->{});
             test.assertTrue(axis.add(reverse.axis(b,a)).lengthSqr() < 1e-12, "Reverse order changed base");
             Vec3 prior = movement.scale(0.5).add(axis.normalize().scale(0.4F)).add(0, 0.4F, 0);
-            Vec3 now = ClassicPvpHandler.duelImpulse(movement, axis);
+            Vec3 now = ClassicPvpHandler.duelImpulse(movement, axis, 0.4F);
             if (movement.horizontalDistance() <= 0.8) {
                 test.assertTrue(now.subtract(prior).horizontalDistance() < 1e-6, "Normal movement changed");
             } else {

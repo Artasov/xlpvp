@@ -103,13 +103,11 @@ public final class ClassicPvpHandler {
         }
     }
 
-    /**
-     * Выдаёт коэфф. KB, компенсируя {@code generic.knockback_resistance}.
-     */
-    public static float adjustKnockback(float desired, LivingEntity ent) {
-        double resist = Math.max(0.0, ent.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE));
-        if (resist >= 1.0) return 0.0F;                // полное сопротивление — остаётся «0»
-        return (float) (desired / (1.0 - resist));     // масштабируем вверх
+    static double impulseFactor(LivingEntity target) {
+        double resistance = target.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE);
+        // Only players use proportional resistance. Preserve the old fishing hook behaviour on mobs.
+        if (!(target instanceof Player)) return resistance >= 1.0D ? 0.0D : 1.0D;
+        return 1.0D - resistance;
     }
 
     static void newSprintSequence(UUID id) {
@@ -246,10 +244,11 @@ public final class ClassicPvpHandler {
             DuelTrace.event(attacker, target, "melee_accepted", "sprintBonus", attack.strong,
                     "weaponKnockback", weaponKnockback, "extraStrengthRequested", extra);
         }
-        if (extra <= 0 || attack.target.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) >= 1.0) return;
+        if (extra <= 0) return;
+        double factor = impulseFactor(attack.target);
 
         double yaw = Math.toRadians(attacker.getYRot());
-        attack.target.push(-Math.sin(yaw) * extra, 0.1, Math.cos(yaw) * extra);
+        attack.target.push(-Math.sin(yaw) * extra * factor, 0.1 * factor, Math.cos(yaw) * extra * factor);
         attack.target.hurtMarked = true;
         if (DuelTrace.pair(attacker, target)) {
             traceVelocity(attacker, target, "melee_sprint_or_weapon_impulse", target.getDeltaMovement());
@@ -292,17 +291,11 @@ public final class ClassicPvpHandler {
             return;
         }
         knockback.skipNextKnockback = true;
-        if (victim.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) >= 1.0D) {
-            if (DuelTrace.pair(knockback.attacker, victim)) {
-                DuelTrace.event(knockback.attacker, victim, "melee_impulse_resisted");
-            }
-            return;
-        }
-
+        double strength = BASE_KNOCKBACK * impulseFactor(victim);
         if (knockback.duel != null) {
             Vec3 axis = knockback.duel.axis(knockback.attacker, knockback.target);
             victim.hasImpulse = true;
-            victim.setDeltaMovement(duelImpulse(victim.getDeltaMovement(), axis));
+            victim.setDeltaMovement(duelImpulse(victim.getDeltaMovement(), axis, strength));
             victim.hurtMarked = true;
             if (DuelTrace.pair(knockback.attacker, victim)) {
                 traceVelocity(knockback.attacker, victim, "melee_base_impulse", victim.getDeltaMovement());
@@ -319,10 +312,10 @@ public final class ClassicPvpHandler {
 
         victim.hasImpulse = true;
         Vec3 movement = victim.getDeltaMovement();
-        Vec3 knockbackVector = new Vec3(ratioX, 0.0D, ratioZ).normalize().scale(BASE_KNOCKBACK);
+        Vec3 knockbackVector = new Vec3(ratioX, 0.0D, ratioZ).normalize().scale(strength);
         victim.setDeltaMovement(
             movement.x / 2.0D - knockbackVector.x,
-            Math.min(BASE_KNOCKBACK, movement.y / 2.0D + BASE_KNOCKBACK),
+            Math.min(BASE_KNOCKBACK, movement.y / 2.0D + strength),
             movement.z / 2.0D - knockbackVector.z
         );
         victim.hurtMarked = true;
@@ -334,12 +327,12 @@ public final class ClassicPvpHandler {
 
     // Preserve half of ordinary horizontal motion. Carry from an extreme prior impulse
     // cannot reverse the next hit or add more than another full base hit.
-    static Vec3 duelImpulse(Vec3 movement, Vec3 axis) {
+    static Vec3 duelImpulse(Vec3 movement, Vec3 axis, double strength) {
         double scale = 0.5;
         double speed = movement.horizontalDistance();
-        if (speed * scale > BASE_KNOCKBACK) scale = BASE_KNOCKBACK / speed;
-        Vec3 push = axis.normalize().scale(BASE_KNOCKBACK);
-        return new Vec3(movement.x * scale + push.x, Math.min(BASE_KNOCKBACK, movement.y / 2 + BASE_KNOCKBACK),
+        if (speed * scale > strength) scale = strength / speed;
+        Vec3 push = axis.normalize().scale(strength);
+        return new Vec3(movement.x * scale + push.x, Math.min(BASE_KNOCKBACK, movement.y / 2 + strength),
                 movement.z * scale + push.z);
     }
 

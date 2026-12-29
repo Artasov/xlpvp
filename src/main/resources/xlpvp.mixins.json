@@ -12,6 +12,7 @@
     "EnderPearlTrackingMixin",
     "FishingHookMixin",
     "LivingEntityHurtAccessor",
+    "PlayerKnockbackResistanceMixin",
     "LivingEntitySprintMixin",
     "PlayerAttackMixin",
     "PlayerFireContactMixin",

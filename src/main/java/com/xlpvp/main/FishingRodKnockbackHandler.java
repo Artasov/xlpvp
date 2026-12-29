@@ -9,7 +9,6 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.phys.EntityHitResult;
@@ -125,8 +124,7 @@ public final class FishingRodKnockbackHandler {
     }
 
     private static void applyRodKnockback(LivingEntity livingEntity, double xRatio, double zRatio) {
-        double strength = ClassicPvpHandler.adjustKnockback(ROD_KB, livingEntity);
-        strength *= 1.0D - Math.max(0.0D, livingEntity.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE));
+        double strength = ROD_KB * ClassicPvpHandler.impulseFactor(livingEntity);
         if (strength <= 0.0D) {
             return;
         }
