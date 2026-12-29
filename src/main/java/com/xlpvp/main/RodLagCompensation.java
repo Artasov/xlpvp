@@ -21,8 +21,7 @@ import java.util.function.Predicate;
 @EventBusSubscriber(modid = Core.MODID)
 public final class RodLagCompensation {
     private static final float MARGIN = 0.3F; // ProjectileUtil.getHitResultOnMoveVector
-    private static final double MAX_STEP = 0.85;
-    private static final double MAX_SHIFT = 1.0;
+    private static final double MAX_SHIFT = 0.6; // one standing player's width, even over two ticks
 
     private RodLagCompensation() {}
 
@@ -56,7 +55,11 @@ public final class RodLagCompensation {
         }
 
         private static boolean continuous(AABB a, AABB b) {
-            return a.getBottomCenter().distanceToSqr(b.getBottomCenter()) <= MAX_STEP * MAX_STEP;
+            if (a == b) return true;
+            // Do not restore a taller hitbox after crouching or swimming.
+            return Math.abs(a.getYsize() - b.getYsize()) < 1.0e-6
+                    && Math.abs(a.getXsize() - b.getXsize()) < 1.0e-6
+                    && a.getBottomCenter().distanceToSqr(b.getBottomCenter()) <= MAX_SHIFT * MAX_SHIFT;
         }
     }
 
@@ -97,9 +100,10 @@ public final class RodLagCompensation {
         Vec3 end = start.add(hook.getDeltaMovement());
         double nearest = start.distanceToSqr(end);
         if (nearest < 1.0e-8) return miss;
+        double width = Math.min(hook.getBbWidth(), 0.25);
         Contact best = null;
         int age = 0;
-        AABB search = new AABB(start, end).inflate(MAX_SHIFT + MARGIN);
+        AABB search = new AABB(start, end).inflate(MARGIN + width);
         for (ServerPlayer target : level.getEntitiesOfClass(ServerPlayer.class, search)) {
             if (target == owner || !target.isAlive() || !target.isAttackable() || target.isPassenger()
                     || target.isSpectator() || !filter.test(target) || !owner.canHarmPlayer(target)
@@ -109,12 +113,21 @@ public final class RodLagCompensation {
             if (!history.matches(target, level.getGameTime()) || !History.continuous(history.latest, live)
                     || ClassicPvpHandler.isClassicPvpHitLocked(target)) continue;
 
+            // Never reinterpret a step that starts inside the live margin as a new entry.
+            // The real trajectory must also pass within one hook width of a normal hit.
+            if (live.inflate(MARGIN).contains(start)) continue;
+            AABB near = live.inflate(MARGIN + width);
+            if (!near.contains(start) && near.clip(start, end).isEmpty()) continue;
+
             for (int ticks = 1; ticks <= 2; ticks++) {
                 AABB box = ticks == 1 ? history.latest : history.older;
                 if (box == null || box.equals(live)) continue;
                 Vec3 shift = live.getBottomCenter().subtract(box.getBottomCenter());
                 if (shift.lengthSqr() > MAX_SHIFT * MAX_SHIFT) continue;
-                Vec3 hit = box.inflate(MARGIN).clip(start, end).orElse(null);
+                // Require both a possible vanilla entry and a physical graze. Never stack
+                // the full projectile tolerance on top of the historical displacement.
+                if (box.inflate(MARGIN).clip(start, end).isEmpty()) continue;
+                Vec3 hit = box.inflate(width / 2).clip(start, end).orElse(null);
                 if (hit == null || start.distanceToSqr(hit) >= nearest) continue;
                 // The old ray was clear, but the player may have just stepped behind cover.
                 if (level.clip(new ClipContext(start, live.getCenter(), ClipContext.Block.COLLIDER,

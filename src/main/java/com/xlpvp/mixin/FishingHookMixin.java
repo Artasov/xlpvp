@@ -36,6 +36,7 @@ public abstract class FishingHookMixin implements FishingHookAttachment {
     @Unique @Nullable private FishingHookVisual xlpvp$visual;
     @Unique @Nullable private Vec3 xlpvp$lastAirMotion;
     @Unique private boolean xlpvp$checkedFlight;
+    @Unique private boolean xlpvp$hitBlock;
 
     @Override
     public HookContact xlpvp$getContact() {
@@ -93,7 +94,8 @@ public abstract class FishingHookMixin implements FishingHookAttachment {
             target = "Lnet/minecraft/world/entity/projectile/ProjectileUtil;getHitResultOnMoveVector(Lnet/minecraft/world/entity/Entity;Ljava/util/function/Predicate;)Lnet/minecraft/world/phys/HitResult;"))
     private HitResult xlpvp$checkRecentBoxes(Entity projectile, Predicate<Entity> filter, Operation<HitResult> original) {
         HitResult hit = original.call(projectile, filter);
-        if (hit.getType() != HitResult.Type.MISS || projectile.level().isClientSide()) return hit;
+        if (hit.getType() == HitResult.Type.BLOCK) xlpvp$hitBlock = true;
+        if (xlpvp$hitBlock || hit.getType() != HitResult.Type.MISS || projectile.level().isClientSide()) return hit;
         return RodLagCompensation.recover((FishingHook) projectile, filter, hit);
     }
 

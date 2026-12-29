@@ -134,6 +134,47 @@ public final class RodLagGameTests {
     }
 
     @GameTest(template = "empty", batch = "rod_lag")
+    public static void historicalMarginAloneCannotHit(GameTestHelper test) {
+        Lane lane = lane(test);
+        test.runAfterDelay(1, () -> {
+            lane.strafe();
+            var hook = lane.cast();
+            // Within the ordinary 0.3 projectile margin, but 0.15 outside the old body.
+            hook.setPos(lane.origin.add(-0.45, 1, -1.5));
+            expectMiss(test, lane, hook, "Combined the full hit margin with lag compensation");
+        });
+    }
+
+    @GameTest(template = "empty", batch = "rod_lag")
+    public static void alreadyInsideIsNotANewEntry(GameTestHelper test) {
+        Lane lane = lane(test);
+        test.runAfterDelay(1, () -> {
+            lane.target.setPos(lane.origin.add(0.15, 0, -0.2));
+            var hook = lane.cast();
+            hook.setPos(lane.origin.add(-0.4, 1, -0.68));
+            expectMiss(test, lane, hook, "Turned an exit from the current box into a hit");
+        });
+    }
+
+    @GameTest(template = "empty", batch = "rod_lag")
+    public static void oldHitCannotPullDistantPlayer(GameTestHelper test) {
+        Lane lane = lane(test);
+        test.runAfterDelay(1, () -> {
+            lane.target.setPos(lane.origin.add(0.55, 0, 0));
+            expectMiss(test, lane, lane.cast(), "Hit a player too far from the live trajectory");
+        });
+    }
+
+    private static void expectMiss(GameTestHelper test, Lane lane, FishingHook hook, String message) {
+        test.runAfterDelay(1, () -> {
+            test.assertTrue(hook.tickCount > 0 && !hook.isRemoved() && hook.getHookedIn() == null
+                    && !ClassicPvpHandler.isClassicPvpHitLocked(lane.target), message);
+            hook.discard();
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "empty", batch = "rod_lag")
     public static void directHitBeatsHistoricalTarget(GameTestHelper test) {
         Lane lane = lane(test);
         ServerPlayer direct = test.makeMockServerPlayerInLevel();
