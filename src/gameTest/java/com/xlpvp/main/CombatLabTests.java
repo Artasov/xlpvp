@@ -26,19 +26,24 @@ public final class CombatLabTests {
         var shoes = new AttributeModifier(ResourceLocation.parse("xlpvp:shoes"), 0.1, AttributeModifier.Operation.ADD_VALUE);
         var chest = new AttributeModifier(ResourceLocation.parse("xlpvp:chest"), 1.2, AttributeModifier.Operation.ADD_VALUE);
         attr.addTransientModifier(shoes);
-        test.assertTrue(Math.abs(ClassicPvpHandler.impulseFactor(player) - 0.9) < 1e-6, "Small modifier changed");
+        test.assertTrue(player.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) == 0 && ClassicPvpHandler.impulseFactor(player) == 1, "Partial resistance");
         attr.addTransientModifier(chest);
-        test.assertTrue(attr.getValue() == 1 && player.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) == 0.2,
-                "Combined equipment cap not applied or raw modifiers mutated");
+        test.assertTrue(attr.getValue() == 1 && player.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) == 0,
+                "Combined resistance applied or raw modifiers mutated");
         player.setOnGround(true);
         player.setDeltaMovement(Vec3.ZERO);
         player.knockback(0.4, 0, -1);
-        test.assertTrue(Math.abs(player.getDeltaMovement().z - 0.32) < 1e-6, "Vanilla resistance");
+        test.assertTrue(Math.abs(player.getDeltaMovement().z - 0.4) < 1e-6, "Vanilla resistance");
         double factor = ClassicPvpHandler.impulseFactor(player);
         var impulse = ClassicPvpHandler.duelImpulse(Vec3.ZERO, new Vec3(0, 0, 1), 0.4 * factor);
-        test.assertTrue(Math.abs(impulse.z - 0.32) < 1e-6 && Math.abs(impulse.y - 0.32) < 1e-6, "Duel resistance");
+        test.assertTrue(Math.abs(impulse.z - 0.4) < 1e-6 && Math.abs(impulse.y - 0.4) < 1e-6, "Duel resistance");
         attr.removeModifier(chest.id());
-        test.assertTrue(Math.abs(ClassicPvpHandler.impulseFactor(player) - 0.9) < 1e-6, "Equipment removal");
+        test.assertTrue(ClassicPvpHandler.impulseFactor(player) == 1 && Math.abs(attr.getValue() - 0.1) < 1e-6, "Equipment removal");
+        attr.removeModifier(shoes.id());
+        attr.setBaseValue(1.0);
+        test.assertTrue(player.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) == 0, "Base resistance");
+        attr.setBaseValue(0.0);
+        test.assertTrue(ClassicPvpHandler.impulseFactor(player) == 1, "Unarmored player");
         var mob = EntityType.IRON_GOLEM.create(test.getLevel());
         mob.getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(1.0);
         test.assertTrue(ClassicPvpHandler.impulseFactor(mob) == 0, "Mob immunity");

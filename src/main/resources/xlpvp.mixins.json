@@ -21,6 +21,8 @@
     "TrackedEntityPearlPositionAccessor"
   ],
   "client": [
+    "CombatLanguageMixin",
+    "ResistanceTooltipMixin",
     "ClassicPvpKeyMappingMixin",
     "ClassicSneakCameraMixin",
     "ClassicSneakPlayerRendererMixin",

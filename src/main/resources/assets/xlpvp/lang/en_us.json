@@ -1,3 +1,20 @@
 {
-  "enchantment.xlpvp.speed": "Speed"
+  "enchantment.xlpvp.speed": "Speed",
+  "xlpvp.override.attribute.name.generic.knockback_resistance.desc": "Players take full knockback regardless of equipment.",
+  "xlpvp.override.artifacts.tooltip.ability.attribute_modifiers.generic.knockback_resistance": "Knockback resistance is disabled",
+  "xlpvp.override.item.mowziesmobs.geomancer_belt.text.0": "+4 armor while affected by Slowness.",
+  "xlpvp.override.item.cataclysm.monstrous_helm2.desc": "and increases defense and regeneration",
+  "xlpvp.override.book.divinerpg.entry.arcana.parasecta": "Parasecta flies at you and strikes. Stay away from ledges to avoid being knocked off. Use a Wizard’s Book on its altar to summon it.",
+  "xlpvp.override.material.tconstruct.iron.armor": "Reduces projectile damage by 8% per level.",
+  "xlpvp.override.material.tconstruct.twisting_vine.armor": "Knockback resistance is disabled. Removing the armor deals 2 damage.",
+  "xlpvp.override.material.tconstruct.lead.encyclopedia": "Grants +15% mining speed, −10% movement speed and +5% gravity per level.",
+  "xlpvp.override.material.tconstruct.lead.ranged": "Grants +0.1 accuracy, −10% movement speed and +5% gravity per level.",
+  "xlpvp.override.material.tconstruct.lead.armor": "Grants −10% movement speed and +5% gravity per level.",
+  "xlpvp.override.modifier.tconstruct.knockback_resistance": "Knockback Resistance (disabled)",
+  "xlpvp.override.modifier.tconstruct.knockback_resistance.description": "This modifier has no effect on players.",
+  "xlpvp.override.modifier.tconstruct.forming.description": "Increases armor.",
+  "xlpvp.override.modifier.tconstruct.entangled.description": "Can increase speed. Removing the equipment deals damage.",
+  "xlpvp.override.tool_stat.tconstruct.knockback_resistance": "§7Knockback resistance (disabled) ",
+  "xlpvp.override.tool_stat.tconstruct.knockback_resistance.description": "Players take full knockback regardless of this stat.",
+  "xlpvp.override.artifacts.tooltip.ability.attribute_modifiers.generic.attack_knockback": "Increases knockback dealt by the wearer"
 }

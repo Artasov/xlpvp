@@ -9,13 +9,13 @@ import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/** Limit the combined value after equipment, Curios and affixes. No attributes are rewritten on equip. */
+/** Keep item data intact while ignoring resistance on all player entities. */
 @Mixin(LivingEntity.class)
 abstract class PlayerKnockbackResistanceMixin {
     @ModifyReturnValue(method = "getAttributeValue", at = @At("RETURN"), require = 1)
     private double xlpvp$playerResistance(double value, Holder<Attribute> attribute) {
         // Arena bots use ServerPlayer too. Vanilla knockback and bot predictions read this same value.
         return attribute == Attributes.KNOCKBACK_RESISTANCE && (Object) this instanceof Player
-                ? Math.min(0.20D, value) : value;
+                ? 0.0D : value;
     }
 }

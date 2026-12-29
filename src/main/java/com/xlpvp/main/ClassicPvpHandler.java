@@ -104,10 +104,9 @@ public final class ClassicPvpHandler {
     }
 
     static double impulseFactor(LivingEntity target) {
-        double resistance = target.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE);
-        // Only players use proportional resistance. Preserve the old fishing hook behaviour on mobs.
-        if (!(target instanceof Player)) return resistance >= 1.0D ? 0.0D : 1.0D;
-        return 1.0D - resistance;
+        if (target instanceof Player) return 1.0D;
+        // Hooks still respect complete immunity on non-player mobs.
+        return target.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) >= 1.0D ? 0.0D : 1.0D;
     }
 
     static void newSprintSequence(UUID id) {
