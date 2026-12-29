@@ -3,7 +3,7 @@
   "xlpvp.override.attribute.name.generic.knockback_resistance.desc": "Игроки получают полное отбрасывание независимо от экипировки.",
   "xlpvp.override.artifacts.tooltip.ability.attribute_modifiers.generic.knockback_resistance": "Защита от отбрасывания отключена",
   "xlpvp.override.item.mowziesmobs.geomancer_belt.text.0": "+4 к броне под действием замедления.",
-  "xlpvp.override.item.cataclysm.monstrous_helm2.desc": "и повышает защиту и регенерацию",
+  "xlpvp.override.item.cataclysm.monstrous_helm2.desc": "и усиливает защиту и регенерацию.",
   "xlpvp.override.book.divinerpg.entry.arcana.parasecta": "Парасекта — летающий босс. Держитесь подальше от края арены, чтобы её удары не сбросили вас вниз. Для призыва используйте книгу волшебника на алтаре.",
   "xlpvp.override.material.tconstruct.iron.armor": "Снижает урон от снарядов на 8% за уровень.",
   "xlpvp.override.material.tconstruct.twisting_vine.armor": "Защита от отбрасывания отключена. При снятии брони вы получаете 2 ед. урона.",
@@ -16,5 +16,6 @@
   "xlpvp.override.modifier.tconstruct.entangled.description": "Может повышать скорость. При снятии экипировки вы получаете урон.",
   "xlpvp.override.tool_stat.tconstruct.knockback_resistance": "§7Сопротивление отбрасыванию (отключено) ",
   "xlpvp.override.tool_stat.tconstruct.knockback_resistance.description": "Эта характеристика не влияет на отбрасывание игроков.",
-  "xlpvp.override.artifacts.tooltip.ability.attribute_modifiers.generic.attack_knockback": "Удары сильнее отбрасывают противника"
+  "xlpvp.override.artifacts.tooltip.ability.attribute_modifiers.generic.attack_knockback": "Удары сильнее отбрасывают противника",
+  "xlpvp.override.item.cataclysm.monstrous_helm.desc": "При потере половины здоровья шлем отбрасывает врагов"
 }

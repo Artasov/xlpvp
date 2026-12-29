@@ -16,5 +16,6 @@
   "xlpvp.override.modifier.tconstruct.entangled.description": "Can increase speed. Removing the equipment deals damage.",
   "xlpvp.override.tool_stat.tconstruct.knockback_resistance": "§7Knockback resistance (disabled) ",
   "xlpvp.override.tool_stat.tconstruct.knockback_resistance.description": "Players take full knockback regardless of this stat.",
-  "xlpvp.override.artifacts.tooltip.ability.attribute_modifiers.generic.attack_knockback": "Increases knockback dealt by the wearer"
+  "xlpvp.override.artifacts.tooltip.ability.attribute_modifiers.generic.attack_knockback": "Increases knockback dealt by the wearer",
+  "xlpvp.override.item.cataclysm.monstrous_helm.desc": "Below half health, the helm knocks nearby enemies back"
 }

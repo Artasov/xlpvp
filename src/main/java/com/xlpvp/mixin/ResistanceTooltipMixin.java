@@ -23,8 +23,8 @@ abstract class ResistanceTooltipMixin {
     @Inject(method = "applyTextFor", at = @At("HEAD"))
     private static void xlpvp$additionalModifiers(ItemStack stack, Consumer<Component> tooltip,
             Multimap<Holder<Attribute>, AttributeModifier> modifiers, AttributeTooltipContext ctx, CallbackInfo ci) {
-        if (modifiers.containsKey(Attributes.KNOCKBACK_RESISTANCE)) {
-            modifiers.asMap().remove(Attributes.KNOCKBACK_RESISTANCE);
+        if (!modifiers.isEmpty()) {
+            modifiers.keySet().removeIf(key -> key.value() == Attributes.KNOCKBACK_RESISTANCE.value());
         }
     }
 
@@ -33,7 +33,7 @@ abstract class ResistanceTooltipMixin {
             target = "Lnet/neoforged/neoforge/common/util/AttributeUtil;getSortedModifiers(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/entity/EquipmentSlotGroup;)Lcom/google/common/collect/Multimap;"))
     private static Multimap<Holder<Attribute>, AttributeModifier> xlpvp$hideResistance(
             Multimap<Holder<Attribute>, AttributeModifier> modifiers) {
-        if (!modifiers.isEmpty()) modifiers.asMap().remove(Attributes.KNOCKBACK_RESISTANCE);
+        if (!modifiers.isEmpty()) modifiers.keySet().removeIf(key -> key.value() == Attributes.KNOCKBACK_RESISTANCE.value());
         return modifiers;
     }
 }

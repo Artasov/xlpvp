@@ -22,6 +22,7 @@
   ],
   "client": [
     "CombatLanguageMixin",
+    "CurioTooltipMixin",
     "ResistanceTooltipMixin",
     "ClassicPvpKeyMappingMixin",
     "ClassicSneakCameraMixin",
