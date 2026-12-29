@@ -63,7 +63,7 @@ public record HookContact(int hookId, int targetId, Vector3f point) implements C
         return hit == null ? null : at(hook, target, hit);
     }
 
-    private static HookContact at(FishingHook hook, Entity target, Vec3 hit) {
+    static HookContact at(FishingHook hook, Entity target, Vec3 hit) {
         AABB box = target.getBoundingBox();
         Vec3 relative = new Vec3(Mth.clamp(hit.x, box.minX, box.maxX) - target.getX(),
                 Mth.clamp(hit.y, box.minY, box.maxY) - box.minY,

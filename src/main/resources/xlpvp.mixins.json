@@ -15,6 +15,7 @@
     "LivingEntitySprintMixin",
     "PlayerAttackMixin",
     "PlayerFireContactMixin",
+    "RodHistoryMixin",
     "ServerArenaTrackingMixin",
     "TrackedEntityPearlPositionAccessor"
   ],

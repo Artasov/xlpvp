@@ -1,9 +1,12 @@
 package com.xlpvp.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.xlpvp.main.FishingHookAttachment;
 import com.xlpvp.main.FishingHookVisual;
 import com.xlpvp.main.HookContact;
+import com.xlpvp.main.RodLagCompensation;
 import com.xlpvp.trace.ClientDuelTrace;
 import com.xlpvp.trace.DuelTrace;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -12,6 +15,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -22,6 +26,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import javax.annotation.Nullable;
+import java.util.function.Predicate;
 
 @Mixin(FishingHook.class)
 public abstract class FishingHookMixin implements FishingHookAttachment {
@@ -84,13 +89,22 @@ public abstract class FishingHookMixin implements FishingHookAttachment {
         }
     }
 
+    @WrapOperation(method = "checkCollision", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/entity/projectile/ProjectileUtil;getHitResultOnMoveVector(Lnet/minecraft/world/entity/Entity;Ljava/util/function/Predicate;)Lnet/minecraft/world/phys/HitResult;"))
+    private HitResult xlpvp$checkRecentBoxes(Entity projectile, Predicate<Entity> filter, Operation<HitResult> original) {
+        HitResult hit = original.call(projectile, filter);
+        if (hit.getType() != HitResult.Type.MISS || projectile.level().isClientSide()) return hit;
+        return RodLagCompensation.recover((FishingHook) projectile, filter, hit);
+    }
+
     @Inject(method = "onHitEntity", at = @At("RETURN"))
     private void xlpvp$captureContact(EntityHitResult result, CallbackInfo ci) {
         FishingHook hook = (FishingHook) (Object) this;
         if (hook.level().isClientSide()) {
             xlpvp$visual().predict(hook, result.getEntity());
         } else if (hook.level() instanceof ServerLevel level && hookedIn == result.getEntity()) {
-            xlpvp$contact = HookContact.capture(hook, hookedIn);
+            xlpvp$contact = result instanceof RodLagCompensation.Contact contact
+                    ? contact.visual : HookContact.capture(hook, hookedIn);
             level.getChunkSource().chunkMap.getPlayersWatching(hook).forEach(xlpvp$contact::sendTo);
         }
     }
