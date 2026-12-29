@@ -135,6 +135,10 @@ public final class ClassicPvpHandler {
             if (traced) DuelTrace.event(attacker, target, "melee_rejected", "reason", "reach");
             return;
         }
+        if (!attacker.level().isClientSide() && target instanceof Player player) {
+            DuelFeedback.Pair pair = DuelFeedback.pair(attacker, player);
+            if (pair != null && pair.handleHands(attacker, player)) return;
+        }
         AttackKnockback previous = CURRENT_ATTACK.get();
         if (target instanceof Player opponent && !attacker.isUsingItem()) {
             AttackKnockback attack = new AttackKnockback(attacker, opponent);
@@ -170,6 +174,10 @@ public final class ClassicPvpHandler {
     }
 
     public static boolean isClassicPvpHitLocked(Player target) {
+        return isHitLocked(target, OLD_PVP_HIT_LOCK_TICKS);
+    }
+
+    private static boolean isHitLocked(Player target, long ticks) {
         UUID targetId = target.getUUID();
         Long lastHitTick = LAST_PVP_HIT.get(targetId);
         if (lastHitTick == null) {
@@ -183,11 +191,11 @@ public final class ClassicPvpHandler {
         }
 
         long elapsedTicks = serverTick - lastHitTick;
-        if (elapsedTicks >= 0L && elapsedTicks < OLD_PVP_HIT_LOCK_TICKS) {
+        if (elapsedTicks >= 0L && elapsedTicks < ticks) {
             return true;
         }
 
-        LAST_PVP_HIT.remove(targetId, lastHitTick);
+        if (elapsedTicks >= OLD_PVP_HIT_LOCK_TICKS) LAST_PVP_HIT.remove(targetId, lastHitTick);
         return false;
     }
 
@@ -237,6 +245,12 @@ public final class ClassicPvpHandler {
             if (attack.strong) DuelFeedback.signal(attacker, "strong");
             else if (attacker.isSprinting()) DuelFeedback.signal(attacker, "spent");
             attack.duel.hit.accept(attacker.getUUID(), attack.distance);
+            if (attack.duel.combo()) {
+                // Vanilla checks invulnerableTime > 10. Only shorten it following a successful combo melee.
+                attack.target.invulnerableTime = Math.min(13, attack.target.invulnerableTime);
+                markClassicPvpHit(attack.target);
+                return;
+            }
         }
         double extra = weaponKnockback * EXTRA_KNOCKBACK_PER_LEVEL + (attack.strong ? SPRINT_KNOCKBACK_BONUS : 0);
         if (DuelTrace.pair(attacker, target)) {
@@ -267,7 +281,8 @@ public final class ClassicPvpHandler {
             return;
         }
         if (!(e.getTarget() instanceof Player target)) return;
-        if (isClassicPvpHitLocked(target)) {
+        DuelFeedback.Pair duel = DuelFeedback.pair(attacker, target);
+        if (isHitLocked(target, duel != null && duel.combo() ? 3 : OLD_PVP_HIT_LOCK_TICKS)) {
             if (DuelFeedback.pair(attacker, target) != null) DuelFeedback.signal(attacker, "protected");
             traceHitLock(attacker, target, "melee_rejected");
             e.setCanceled(true);
@@ -294,7 +309,13 @@ public final class ClassicPvpHandler {
         if (knockback.duel != null) {
             Vec3 axis = knockback.duel.axis(knockback.attacker, knockback.target);
             victim.hasImpulse = true;
-            victim.setDeltaMovement(duelImpulse(victim.getDeltaMovement(), axis, strength));
+            if (knockback.duel.combo()) {
+                Vec3 prior = victim.getDeltaMovement();
+                Vec3 push = duelImpulse(prior, axis, strength * (knockback.strong ? 0.59 : 0.46));
+                victim.setDeltaMovement(push.x, Math.clamp(prior.y * 0.32 + 0.265, 0.16, 0.32), push.z);
+            } else {
+                victim.setDeltaMovement(duelImpulse(victim.getDeltaMovement(), axis, strength));
+            }
             victim.hurtMarked = true;
             if (DuelTrace.pair(knockback.attacker, victim)) {
                 traceVelocity(knockback.attacker, victim, "melee_base_impulse", victim.getDeltaMovement());

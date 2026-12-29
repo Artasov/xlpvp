@@ -43,6 +43,8 @@ public final class FishingRodKnockbackHandler {
 
     @SubscribeEvent
     public static void traceRemoval(EntityLeaveLevelEvent event) {
+        if (event.getEntity() instanceof FishingHook hook && hook.getOwner() instanceof ServerPlayer caster)
+            DuelFeedback.signal(caster, "retract");
         if (event.getEntity() instanceof FishingHook hook && hook.getOwner() instanceof ServerPlayer owner
                 && DuelTrace.active(owner)) {
             DuelTrace.event(owner, null, "rod_removed", "hook", hook.getId(), "ageTicks", hook.tickCount);

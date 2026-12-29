@@ -31,6 +31,68 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class SprintHitGameTests {
     @GameTest(template = "empty")
+    public static void trainingHandsAndFirstHit(GameTestHelper test) {
+        var a = test.makeMockServerPlayerInLevel();
+        a.setGameMode(GameType.SURVIVAL);
+        a.setPos(test.absoluteVec(new Vec3(1.5, 1, 1.5)));
+        var b = new FakePlayer(test.getLevel(), new GameProfile(UUID.randomUUID(), "Trainer"));
+        b.setGameMode(GameType.SURVIVAL);
+        b.setPos(a.position().add(1, 0, 0));
+        var punches = new java.util.ArrayList<UUID>();
+        for (String mode : new String[]{"TRAIN_AIM", "TRAIN_ROD", "FIRST_HIT"}) {
+            var finish = com.xlpvp.main.DuelFeedback.watch(a.getUUID(), b.getUUID(), (id, signal) -> {
+                if (signal.equals("punch")) punches.add(id);
+            }, (id, distance) -> {}, mode);
+            try {
+                punches.clear();
+                a.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.FISHING_ROD));
+                a.attack(b);
+                test.assertTrue(punches.isEmpty(), "Rod counted as fist");
+                a.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                a.attack(b);
+                b.attack(a);
+                b.attack(a);
+                var expected = switch (mode) {
+                    case "TRAIN_ROD" -> java.util.List.of(b.getUUID());
+                    case "FIRST_HIT" -> java.util.List.of(a.getUUID());
+                    default -> java.util.List.of();
+                };
+                test.assertTrue(punches.equals(expected) && a.getHealth() == 20 && b.getHealth() == 20, mode + punches);
+            } finally { finish.run(); }
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void comboHitWindow(GameTestHelper test) {
+        var a = test.makeMockServerPlayerInLevel();
+        a.setGameMode(GameType.SURVIVAL);
+        a.setPos(test.absoluteVec(new Vec3(1.5, 1, 1.5)));
+        var b = test.makeMockPlayer(GameType.SURVIVAL);
+        b.setPos(a.position().add(1, 0, 0));
+        var finish = com.xlpvp.main.DuelFeedback.watch(a.getUUID(), b.getUUID(), (id, s) -> {}, (id, d) -> {}, "COMBO");
+        a.attack(b);
+        float hp = b.getHealth();
+        test.runAfterDelay(2, () -> {
+            b.tick();
+            b.tick();
+            b.setPos(a.position().add(1, 0, 0));
+            a.attack(b);
+            test.assertTrue(hp < 20 && b.getHealth() == hp, "Combo ignored two-tick protection");
+        });
+        test.runAfterDelay(3, () -> {
+            b.tick();
+            b.setPos(a.position().add(1, 0, 0));
+            a.attack(b);
+            finish.run();
+            test.assertTrue(b.getHealth() < hp && b.getDeltaMovement().y > 0 && b.getDeltaMovement().y <= 0.32,
+                    "Missing combo lift on third tick, hp=" + b.getHealth() + ", velocity=" + b.getDeltaMovement());
+            test.assertTrue(ClassicPvpHandler.isClassicPvpHitLocked(b), "Normal protection lost");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "empty")
     public static void playerPacketsUseVanillaRangeLimit(GameTestHelper test) {
         var attacker = test.makeMockServerPlayerInLevel();
         attacker.setGameMode(GameType.SURVIVAL);

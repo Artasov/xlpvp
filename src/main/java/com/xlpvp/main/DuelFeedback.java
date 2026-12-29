@@ -16,7 +16,12 @@ public final class DuelFeedback {
     private DuelFeedback() {}
 
     public static Runnable watch(UUID first, UUID second, BiConsumer<UUID, String> signal, ObjDoubleConsumer<UUID> hit) {
+        return watch(first, second, signal, hit, "");
+    }
+
+    public static Runnable watch(UUID first, UUID second, BiConsumer<UUID, String> signal, ObjDoubleConsumer<UUID> hit, String kit) {
         Pair p = new Pair(first, second, signal, hit);
+        p.kit = kit;
         if (first.equals(second) || PAIRS.putIfAbsent(first, p) != null) throw new IllegalStateException("Already playing");
         if (PAIRS.putIfAbsent(second, p) != null) {
             PAIRS.remove(first, p);
@@ -44,6 +49,28 @@ public final class DuelFeedback {
 
     static final class Pair {
         private final UUID a, b;
+        private String kit = "";
+        private boolean decided;
+        private long nextTouch;
+
+        boolean combo() { return kit.equals("COMBO"); }
+
+        // No health loss or velocity from hands during a drill. The hook still goes through normal collision.
+        boolean handleHands(Player actor, Player target) {
+            boolean first = kit.equals("FIRST_HIT");
+            if (!first && !kit.equals("TRAIN_ROD")) return kit.equals("TRAIN_AIM");
+            long now = actor.level().getGameTime();
+            if (decided || now < nextTouch || (!first && !b.equals(actor.getUUID()))
+                    || !actor.getMainHandItem().isEmpty() || actor.isUsingItem() || actor.isSpectator()
+                    || !actor.isAlive() || !target.isAlive() || target.isSpectator() || !actor.hasLineOfSight(target)
+                    || ClassicPvpHandler.isClassicPvpHitLocked(target)) return true;
+            decided = first;
+            nextTouch = now + 10;
+            if (first) hit.accept(actor.getUUID(),
+                    Math.sqrt(target.getBoundingBox().distanceToSqr(actor.getEyePosition())));
+            signal.accept(actor.getUUID(), "punch");
+            return true;
+        }
         final BiConsumer<UUID, String> signal;
         final ObjDoubleConsumer<UUID> hit;
         private long tick = Long.MIN_VALUE;
