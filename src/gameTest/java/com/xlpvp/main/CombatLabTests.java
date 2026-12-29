@@ -1,0 +1,104 @@
+package com.xlpvp.main;
+
+import java.util.ArrayList;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.game.ServerboundInteractPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+@GameTestHolder("xlpvp")
+@PrefixGameTestTemplate(false)
+public final class CombatLabTests {
+    @GameTest(template = "empty")
+    public static void mirroredApproachesMovementAndLatency(GameTestHelper test) {
+        ServerPlayer a = test.makeMockServerPlayerInLevel(), b = test.makeMockServerPlayerInLevel();
+        a.setGameMode(GameType.SURVIVAL);
+        b.setGameMode(GameType.SURVIVAL);
+        Vec3 center = test.absoluteVec(new Vec3(1, 48, 1));
+        int count = 0, clipped = 0, both = 0;
+        // Replay motion over half-RTT before packet handling. No artificial network sleep.
+        for (int ping : new int[]{20, 50, 100, 150, 200})
+        for (int skew : new int[]{-25, 0, 25})
+        for (double speed : new double[]{-0.28, 0, 0.28, 0.95})
+        for (double strafe : new double[]{-0.2, 0, 0.2})
+        for (double vy : new double[]{-0.3, 0, 0.42})
+        for (int angle = 0; angle < 360; angle += 45) {
+            double yaw = Math.toRadians(angle);
+            Vec3 line = new Vec3(Math.sin(yaw), 0, Math.cos(yaw));
+            Vec3 movement = line.scale(speed).add(-line.z * strafe, vy, line.x * strafe);
+            // Mirror horizontal movement. Different heights legitimately change eye-to-box distance.
+            Vec3 offset = movement.multiply(1, 0, 1).scale(Math.max(0, ping / 2.0 + skew) / 50.0);
+            Vec3 pa = center.subtract(line.scale(1.45)).subtract(offset);
+            Vec3 pb = center.add(line.scale(1.45)).add(offset);
+            a.setPos(pa); b.setPos(pb);
+            boolean inReach = ClassicPvpHandler.canReachClassicTarget(a, b);
+            test.assertTrue(inReach == ClassicPvpHandler.canReachClassicTarget(b, a), "Asymmetric range");
+            test.assertTrue(inReach == (b.getBoundingBox().distanceToSqr(a.getEyePosition()) < 16), "Range drift");
+            b.setPos(pb.add(0,vy,0));
+            test.assertTrue(ClassicPvpHandler.canReachClassicTarget(a,b) ==
+                    (b.getBoundingBox().distanceToSqr(a.getEyePosition()) < 16), "Vertical reach drift");
+            b.setPos(pb);
+            if (inReach) both++;
+            var p = new DuelFeedback.Pair(a.getUUID(), b.getUUID(), (id,s)->{}, (id,d)->{});
+            Vec3 axis = p.axis(a,b);
+            b.setPos(pb.add(0.12,0,0.03));
+            test.assertTrue(axis.add(p.axis(b,a)).lengthSqr() < 1e-12, "Same tick trade depends on packet order");
+            b.setPos(pb);
+            var reverse = new DuelFeedback.Pair(a.getUUID(), b.getUUID(), (id,s)->{}, (id,d)->{});
+            test.assertTrue(axis.add(reverse.axis(b,a)).lengthSqr() < 1e-12, "Reverse order changed base");
+            Vec3 prior = movement.scale(0.5).add(axis.normalize().scale(0.4F)).add(0, 0.4F, 0);
+            Vec3 now = ClassicPvpHandler.duelImpulse(movement, axis);
+            if (movement.horizontalDistance() <= 0.8) {
+                test.assertTrue(now.subtract(prior).horizontalDistance() < 1e-6, "Normal movement changed");
+            } else {
+                clipped++;
+                test.assertTrue(now.horizontalDistance() <= 0.80001 && now.dot(axis) >= -1e-6, "Unbounded carry");
+            }
+            test.assertTrue(Math.abs(now.y - Math.min(0.4F, prior.y)) < 1e-6, "Vertical combo drift");
+            count++;
+        }
+        test.assertTrue(count == 4320 && clipped > 0 && both < count && both > 0, "Incomplete scenario matrix");
+        System.out.println("Combat lab: " + count + " cases, " + both + " in range, " + clipped + " high-speed cases");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "rod_lag")
+    public static void reciprocalPacketsAndBetweenTickSprintReset(GameTestHelper test) {
+        var a = test.makeMockServerPlayerInLevel();
+        var b = test.makeMockServerPlayerInLevel();
+        a.setGameMode(GameType.SURVIVAL);
+        b.setGameMode(GameType.SURVIVAL);
+        Vec3 base = test.absoluteVec(new Vec3(1, 44, 1));
+        // ServerPlayer has a separate 60-tick spawn shield.
+        for (int i = 0; i < 61; i++) { a.tick(); b.tick(); }
+        a.setPos(base);
+        b.setPos(base.add(2,0,0));
+        a.invulnerableTime = b.invulnerableTime = 0;
+        var signals = new ArrayList<String>();
+        var stop = DuelFeedback.watch(a.getUUID(), b.getUUID(), (id, s) -> signals.add(s), (id, d) -> signals.add("hit"));
+        try {
+            a.setSprinting(true);
+            a.connection.handleInteract(ServerboundInteractPacket.createAttackPacket(b, false));
+            b.connection.handleInteract(ServerboundInteractPacket.createAttackPacket(a, false));
+            test.assertTrue(signals.stream().filter("hit"::equals).count() == 2, "Same-tick return hit lost " + signals);
+            for (var action : new ServerboundPlayerCommandPacket.Action[]{
+                    ServerboundPlayerCommandPacket.Action.STOP_SPRINTING,
+                    ServerboundPlayerCommandPacket.Action.STOP_SPRINTING,
+                    ServerboundPlayerCommandPacket.Action.START_SPRINTING}) {
+                a.connection.handlePlayerCommand(new ServerboundPlayerCommandPacket(a, action));
+            }
+            test.assertTrue(a.isSprinting() && signals.stream().filter("reset"::equals).count() == 1,
+                    "One W/S tap must rearm exactly once " + signals);
+            a.connection.handleInteract(ServerboundInteractPacket.createAttackPacket(b, false));
+            test.assertTrue(signals.contains("protected"), "Tap bypassed protection");
+        } finally {
+            stop.run();
+        }
+        test.succeed();
+    }
+}

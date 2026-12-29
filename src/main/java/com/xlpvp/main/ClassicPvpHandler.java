@@ -10,6 +10,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -87,11 +88,17 @@ public final class ClassicPvpHandler {
         final Player attacker;
         final Player target;
         final boolean strong;
+        final boolean sword;
+        final DuelFeedback.Pair duel;
+        final double distance;
         boolean skipNextKnockback;
 
         AttackKnockback(Player attacker, Player target) {
             this.attacker = attacker;
             this.target = target;
+            this.duel = DuelFeedback.pair(attacker, target);
+            this.sword = duel != null && attacker.getMainHandItem().is(ItemTags.SWORDS);
+            this.distance = duel == null ? 0 : Math.sqrt(target.getBoundingBox().distanceToSqr(attacker.getEyePosition()));
             this.strong = !attacker.level().isClientSide() && attacker.isSprinting() && !USED_SPRINT.contains(attacker.getUUID());
         }
     }
@@ -105,8 +112,13 @@ public final class ClassicPvpHandler {
         return (float) (desired / (1.0 - resist));     // масштабируем вверх
     }
 
+    static void newSprintSequence(UUID id) {
+        USED_SPRINT.remove(id);
+    }
+
     public static void onSprintStopped(Player player) {
         boolean wasUsed = USED_SPRINT.remove(player.getUUID());
+        if (wasUsed) DuelFeedback.signal(player, "reset");
         if (wasUsed && !player.level().isClientSide() && DuelTrace.active(player)) {
             DuelTrace.event(player, null, "sprint_knockback_rearmed");
         }
@@ -128,7 +140,9 @@ public final class ClassicPvpHandler {
         }
         AttackKnockback previous = CURRENT_ATTACK.get();
         if (target instanceof Player opponent && !attacker.isUsingItem()) {
-            CURRENT_ATTACK.set(new AttackKnockback(attacker, opponent));
+            AttackKnockback attack = new AttackKnockback(attacker, opponent);
+            CURRENT_ATTACK.set(attack);
+            if (attack.sword) DuelFeedback.signal(attacker, "attack");
         } else if (previous != null) {
             CURRENT_ATTACK.remove();
         }
@@ -221,6 +235,12 @@ public final class ClassicPvpHandler {
         if (attack.strong) {
             USED_SPRINT.add(attacker.getUUID());
         }
+        if (attack.duel != null) {
+            if (attack.sword) DuelFeedback.signal(attacker, "sword");
+            if (attack.strong) DuelFeedback.signal(attacker, "strong");
+            else if (attacker.isSprinting()) DuelFeedback.signal(attacker, "spent");
+            attack.duel.hit.accept(attacker.getUUID(), attack.distance);
+        }
         double extra = weaponKnockback * EXTRA_KNOCKBACK_PER_LEVEL + (attack.strong ? SPRINT_KNOCKBACK_BONUS : 0);
         if (DuelTrace.pair(attacker, target)) {
             DuelTrace.event(attacker, target, "melee_accepted", "sprintBonus", attack.strong,
@@ -250,6 +270,7 @@ public final class ClassicPvpHandler {
         }
         if (!(e.getTarget() instanceof Player target)) return;
         if (isClassicPvpHitLocked(target)) {
+            if (DuelFeedback.pair(attacker, target) != null) DuelFeedback.signal(attacker, "protected");
             traceHitLock(attacker, target, "melee_rejected");
             e.setCanceled(true);
         }
@@ -278,6 +299,17 @@ public final class ClassicPvpHandler {
             return;
         }
 
+        if (knockback.duel != null) {
+            Vec3 axis = knockback.duel.axis(knockback.attacker, knockback.target);
+            victim.hasImpulse = true;
+            victim.setDeltaMovement(duelImpulse(victim.getDeltaMovement(), axis));
+            victim.hurtMarked = true;
+            if (DuelTrace.pair(knockback.attacker, victim)) {
+                traceVelocity(knockback.attacker, victim, "melee_base_impulse", victim.getDeltaMovement());
+            }
+            markClassicPvpHit(knockback.target);
+            return;
+        }
         double ratioX = e.getOriginalRatioX();
         double ratioZ = e.getOriginalRatioZ();
         while (ratioX * ratioX + ratioZ * ratioZ < 1.0E-5F) {
@@ -298,6 +330,17 @@ public final class ClassicPvpHandler {
             traceVelocity(knockback.attacker, victim, "melee_base_impulse", victim.getDeltaMovement());
         }
         markClassicPvpHit(knockback.target);
+    }
+
+    // Preserve half of ordinary horizontal motion. Carry from an extreme prior impulse
+    // cannot reverse the next hit or add more than another full base hit.
+    static Vec3 duelImpulse(Vec3 movement, Vec3 axis) {
+        double scale = 0.5;
+        double speed = movement.horizontalDistance();
+        if (speed * scale > BASE_KNOCKBACK) scale = BASE_KNOCKBACK / speed;
+        Vec3 push = axis.normalize().scale(BASE_KNOCKBACK);
+        return new Vec3(movement.x * scale + push.x, Math.min(BASE_KNOCKBACK, movement.y / 2 + BASE_KNOCKBACK),
+                movement.z * scale + push.z);
     }
 
     private static void traceVelocity(Player attacker, Entity target, String kind, Vec3 motion) {

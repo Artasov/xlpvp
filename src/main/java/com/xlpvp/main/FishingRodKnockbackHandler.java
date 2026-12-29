@@ -30,6 +30,9 @@ public final class FishingRodKnockbackHandler {
 
     @SubscribeEvent
     public static void traceCast(EntityJoinLevelEvent event) {
+        if (event.getEntity() instanceof FishingHook cast && cast.getOwner() instanceof ServerPlayer caster) {
+            DuelFeedback.signal(caster, "cast");
+        }
         if (event.getEntity() instanceof FishingHook hook && hook.getOwner() instanceof ServerPlayer owner
                 && DuelTrace.active(owner)) {
             Vec3 motion = hook.getDeltaMovement();
@@ -74,6 +77,7 @@ public final class FishingRodKnockbackHandler {
         Player owner = hook.getOwner() instanceof Player p ? p : null;
         if (owner == null || !target.isAttackable()) return;
         if (owner.level().isClientSide()) return;
+        if (DuelFeedback.pair(owner, target) != null) DuelFeedback.signal(owner, "contact");
         boolean traced = DuelTrace.pair(owner, target);
         if (traced) {
             Vec3 location = hit.getLocation();
@@ -109,6 +113,7 @@ public final class FishingRodKnockbackHandler {
         }
         Vec3 sentMotion = target.getDeltaMovement();
         sendMotionNow(target, oldMovement);
+        if (DuelFeedback.pair(owner, target) != null) DuelFeedback.signal(owner, "rod");
         if (traced) {
             DuelTrace.event(owner, target, "rod_motion_sent", "hook", hook.getId(),
                     "vx", sentMotion.x, "vy", sentMotion.y, "vz", sentMotion.z,
