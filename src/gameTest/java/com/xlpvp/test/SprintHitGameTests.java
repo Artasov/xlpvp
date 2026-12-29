@@ -71,8 +71,12 @@ public final class SprintHitGameTests {
         var b = test.makeMockPlayer(GameType.SURVIVAL);
         b.setPos(a.position().add(1, 0, 0));
         var finish = com.xlpvp.main.DuelFeedback.watch(a.getUUID(), b.getUUID(), (id, s) -> {}, (id, d) -> {}, "COMBO");
+        a.setSprinting(false);
+        b.setDeltaMovement(Vec3.ZERO);
         a.attack(b);
         float hp = b.getHealth();
+        test.assertTrue(b.getDeltaMovement().distanceTo(new Vec3(0.25, 0.19, 0)) < 1e-6,
+                "Unexpected opening combo impulse " + b.getDeltaMovement());
         test.runAfterDelay(2, () -> {
             b.tick();
             b.tick();
@@ -83,10 +87,12 @@ public final class SprintHitGameTests {
         test.runAfterDelay(3, () -> {
             b.tick();
             b.setPos(a.position().add(1, 0, 0));
+            b.setDeltaMovement(0, 0.25, 0);
+            a.setSprinting(true);
             a.attack(b);
             finish.run();
-            test.assertTrue(b.getHealth() < hp && b.getDeltaMovement().y > 0 && b.getDeltaMovement().y <= 0.32,
-                    "Missing combo lift on third tick, hp=" + b.getHealth() + ", velocity=" + b.getDeltaMovement());
+            test.assertTrue(b.getHealth() < hp && b.getDeltaMovement().distanceTo(new Vec3(0.31, 0.22, 0)) < 1e-6,
+                    "Unexpected sprint combo on third tick, hp=" + b.getHealth() + ", velocity=" + b.getDeltaMovement());
             test.assertTrue(ClassicPvpHandler.isClassicPvpHitLocked(b), "Normal protection lost");
             test.succeed();
         });

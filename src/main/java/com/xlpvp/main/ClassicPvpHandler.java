@@ -309,13 +309,10 @@ public final class ClassicPvpHandler {
         if (knockback.duel != null) {
             Vec3 axis = knockback.duel.axis(knockback.attacker, knockback.target);
             victim.hasImpulse = true;
-            if (knockback.duel.combo()) {
-                Vec3 prior = victim.getDeltaMovement();
-                Vec3 push = duelImpulse(prior, axis, strength * (knockback.strong ? 0.59 : 0.46));
-                victim.setDeltaMovement(push.x, Math.clamp(prior.y * 0.32 + 0.265, 0.16, 0.32), push.z);
-            } else {
-                victim.setDeltaMovement(duelImpulse(victim.getDeltaMovement(), axis, strength));
-            }
+            Vec3 prior = victim.getDeltaMovement();
+            victim.setDeltaMovement(knockback.duel.combo()
+                    ? comboImpulse(prior, axis, knockback.strong)
+                    : duelImpulse(prior, axis, strength));
             victim.hurtMarked = true;
             if (DuelTrace.pair(knockback.attacker, victim)) {
                 traceVelocity(knockback.attacker, victim, "melee_base_impulse", victim.getDeltaMovement());
@@ -343,6 +340,14 @@ public final class ClassicPvpHandler {
             traceVelocity(knockback.attacker, victim, "melee_base_impulse", victim.getDeltaMovement());
         }
         markClassicPvpHit(knockback.target);
+    }
+
+    // A new hit can arrive after just three ticks. Keep the sprint bonus horizontal
+    // and limit how much upward velocity carries over into the next hit.
+    static Vec3 comboImpulse(Vec3 movement, Vec3 axis, boolean strong) {
+        Vec3 push = duelImpulse(movement, axis, strong ? 0.31 : 0.25);
+        double lift = Math.clamp(0.19 + movement.y * 0.20, 0.12, 0.22);
+        return new Vec3(push.x, lift, push.z);
     }
 
     // Preserve half of ordinary horizontal motion. Carry from an extreme prior impulse
