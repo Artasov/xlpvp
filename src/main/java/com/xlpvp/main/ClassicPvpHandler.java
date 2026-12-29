@@ -345,8 +345,8 @@ public final class ClassicPvpHandler {
     // A new hit can arrive after just three ticks. Keep the sprint bonus horizontal
     // and limit how much upward velocity carries over into the next hit.
     static Vec3 comboImpulse(Vec3 movement, Vec3 axis, boolean strong) {
-        Vec3 push = duelImpulse(movement, axis, strong ? 0.31 : 0.25);
-        double lift = Math.clamp(0.19 + movement.y * 0.20, 0.12, 0.22);
+        Vec3 push = duelImpulse(movement, axis, strong ? 0.295 : 0.23);
+        double lift = Math.clamp(0.22 + movement.y * 0.2656, 0.133, 0.266);
         return new Vec3(push.x, lift, push.z);
     }
 

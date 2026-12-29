@@ -23,12 +23,12 @@ public final class CombatLabTests {
         Vec3 axis = new Vec3(3, 0, 4);
         Vec3 moving = new Vec3(0.08, -0.1, -0.06);
         Vec3 hit = ClassicPvpHandler.comboImpulse(moving, axis, false);
-        test.assertTrue(hit.distanceTo(new Vec3(0.19, 0.17, 0.17)) < 1e-6, "Combo lost strafe or fall carry");
+        test.assertTrue(hit.distanceTo(new Vec3(0.178, 0.19344, 0.154)) < 1e-6, "Combo lost strafe or fall carry");
         for (boolean sprint : new boolean[]{false, true}) {
             Vec3 velocity = Vec3.ZERO;
             for (int i = 0; i < 12; i++) {
                 velocity = ClassicPvpHandler.comboImpulse(velocity, axis, sprint);
-                test.assertTrue(velocity.y >= 0.12 && velocity.y <= 0.22, "Repeated hits stacked lift");
+                test.assertTrue(velocity.y >= 0.133 && velocity.y <= 0.266, "Repeated hits stacked lift");
                 test.assertTrue(velocity.horizontalDistance() > velocity.y, "Combo became mostly vertical");
                 for (int tick = 0; tick < 3; tick++) {
                     velocity = velocity.add(0, -0.08, 0).multiply(0.91, 0.98, 0.91);
