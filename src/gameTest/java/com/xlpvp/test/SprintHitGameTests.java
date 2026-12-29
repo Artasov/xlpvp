@@ -45,6 +45,7 @@ public final class SprintHitGameTests {
             }, (id, distance) -> {}, mode);
             try {
                 punches.clear();
+                a.hurtTime = 0;
                 a.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.FISHING_ROD));
                 a.attack(b);
                 test.assertTrue(punches.isEmpty(), "Rod counted as fist");
@@ -57,6 +58,7 @@ public final class SprintHitGameTests {
                     case "FIRST_HIT" -> java.util.List.of(a.getUUID());
                     default -> java.util.List.of();
                 };
+                test.assertTrue(a.hurtTime == (mode.equals("TRAIN_ROD") ? 10 : 0), "Unexpected punch feedback in " + mode);
                 test.assertTrue(punches.equals(expected) && a.getHealth() == 20 && b.getHealth() == 20, mode + punches);
             } finally { finish.run(); }
         }

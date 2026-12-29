@@ -19,6 +19,19 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class CombatLabTests {
     @GameTest(template = "empty")
+    public static void rodTrainingPushesWithoutDamage(GameTestHelper test) {
+        var trainer = test.makeMockServerPlayerInLevel();
+        var trainee = test.makeMockPlayer(GameType.SURVIVAL);
+        trainee.setDeltaMovement(Vec3.ZERO);
+        ClassicPvpHandler.trainingPunch(trainer, trainee, new Vec3(-2, 0, 0));
+        test.assertTrue(trainee.getDeltaMovement().distanceTo(new Vec3(-0.4, 0.4, 0)) < 1e-6,
+                "Training punch must push the player away and lift them");
+        test.assertTrue(trainee.getHealth() == 20 && ClassicPvpHandler.isClassicPvpHitLocked(trainee),
+                "Training punch must respect hit protection without damage");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
     public static void comboKeepsHorizontalPressure(GameTestHelper test) {
         Vec3 axis = new Vec3(3, 0, 4);
         Vec3 moving = new Vec3(0.08, -0.1, -0.06);

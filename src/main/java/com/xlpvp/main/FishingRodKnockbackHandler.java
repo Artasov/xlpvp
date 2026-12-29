@@ -145,7 +145,7 @@ public final class FishingRodKnockbackHandler {
                 movement.z / 2.0D - knockback.z);
     }
 
-    private static void sendMotionNow(Entity target, Vec3 oldMovement) {
+    static void sendMotionNow(Entity target, Vec3 oldMovement) {
         if (!(target.level() instanceof ServerLevel serverLevel)) {
             return;
         }

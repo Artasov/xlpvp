@@ -55,7 +55,7 @@ public final class DuelFeedback {
 
         boolean combo() { return kit.equals("COMBO"); }
 
-        // No health loss or velocity from hands during a drill. The hook still goes through normal collision.
+        // Drills bypass damage. Only the trainer can punch in Rod, after the usual reach and visibility checks.
         boolean handleHands(Player actor, Player target) {
             boolean first = kit.equals("FIRST_HIT");
             if (!first && !kit.equals("TRAIN_ROD")) return kit.equals("TRAIN_AIM");
@@ -68,6 +68,7 @@ public final class DuelFeedback {
             nextTouch = now + 10;
             if (first) hit.accept(actor.getUUID(),
                     Math.sqrt(target.getBoundingBox().distanceToSqr(actor.getEyePosition())));
+            else ClassicPvpHandler.trainingPunch(actor, target, axis(actor, target));
             signal.accept(actor.getUUID(), "punch");
             return true;
         }

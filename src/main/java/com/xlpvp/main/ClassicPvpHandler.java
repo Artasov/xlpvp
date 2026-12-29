@@ -342,6 +342,19 @@ public final class ClassicPvpHandler {
         markClassicPvpHit(knockback.target);
     }
 
+    static void trainingPunch(Player attacker, Player target, Vec3 axis) {
+        Vec3 before = target.getDeltaMovement();
+        Vec3 impulse = duelImpulse(before, axis, BASE_KNOCKBACK * impulseFactor(target));
+        target.setDeltaMovement(impulse);
+        target.hurtTime = target.hurtDuration = 10;
+        target.hasImpulse = true;
+        markClassicPvpHit(target);
+        target.level().playSound(null, target.getX(), target.getY(), target.getZ(),
+                net.minecraft.sounds.SoundEvents.PLAYER_HURT, net.minecraft.sounds.SoundSource.PLAYERS, 1F, 1F);
+        FishingRodKnockbackHandler.sendMotionNow(target, before);
+        if (DuelTrace.pair(attacker, target)) traceVelocity(attacker, target, "training_punch", impulse);
+    }
+
     // A new hit can arrive after just three ticks. Keep the sprint bonus horizontal
     // and limit how much upward velocity carries over into the next hit.
     static Vec3 comboImpulse(Vec3 movement, Vec3 axis, boolean strong) {
