@@ -23,6 +23,13 @@ import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 /** Temporary GAPPLEOP trial. Only the tracker and the stricter melee check see the forecast. */
 @EventBusSubscriber(modid = Core.MODID)
 public final class DuelKnockback {
+    // The tracker can run before the first client movement of tick 3 or 4.
+    // Waiting for that packet must not extend the extra range check.
+    private static final int TRACK_TICKS = 4;
+    private static final int REACH_TICKS = 2;
+    private static final double SIZE_EPSILON = 1.0e-7;
+    private static final double MAX_PENDING_MOVE = 0.70;
+
     private record Selection(UUID player, boolean live) {}
     private static volatile Selection selected;
 
@@ -128,23 +135,14 @@ public final class DuelKnockback {
         // Decline atypical motion, falling hits and ambiguous low impulses.
         if (speed.y < 0.1 || speed.y > 0.55 || speed.horizontalDistanceSqr() < 0.0025 || speed.lengthSqr() > 1.6) return;
         var level = victim.serverLevel();
-        BlockPos below = victim.getBlockPosBelowThatAffectsMyMovement();
-        double drag = victim.onGround() ? level.getBlockState(below).getFriction(level, below, victim) * 0.91F : 0.91F;
-        Vec3 second = stepTwo(speed, drag, victim.getGravity());
-        var f = new Flight(victim, level, victim.position(), victim.getBoundingBox(), victim.server.getTickCount(), speed, second);
+        var f = new Flight(victim, level, victim.position(), victim.getBoundingBox(), victim.server.getTickCount(), speed);
         if (!f.clearPath()) return;
         kb.store(victim, f);
         if (DuelTrace.duelActive(victim)) {
             DuelTrace.event(sender, victim, "kb_forecast", "live", kb.session.live,
                     "dx", speed.x, "dy", speed.y, "dz", speed.z,
-                    "dx2", second.x, "dy2", second.y, "dz2", second.z);
+                    "trackTicks", TRACK_TICKS, "reachTicks", REACH_TICKS);
         }
-    }
-
-    static Vec3 stepTwo(Vec3 velocity, double friction, double gravity) {
-        Vec3 next = velocity.multiply(friction, 0.98, friction).add(0, -gravity * 0.98, 0);
-        // The second tick is uncertain. Limit the additional lead to half a player's width.
-        return velocity.add(next.lengthSqr() > 0.09 ? next.normalize().scale(0.30) : next);
     }
 
     // Re-anchor on ordinary input still in flight. Never add the impulse to a step that already applied it.
@@ -154,27 +152,45 @@ public final class DuelKnockback {
         Flight old = kb.flight(player);
         if (old == null) return;
         Vec3 delta = player.position().subtract(old.anchor);
-        if (!old.valid(player) || acknowledged(delta, old.velocity)) {
-            kb.store(player, null);
-            if (DuelTrace.duelActive(player)) {
-                DuelTrace.event(player, null, "kb_reconcile", "age", player.server.getTickCount() - old.start,
-                        "dx", delta.x, "dy", delta.y, "dz", delta.z);
+        int age = player.server.getTickCount() - old.start;
+        String reason = age > TRACK_TICKS ? "timeout"
+                : !old.valid(player) ? "state" : motionEnd(delta, old.velocity);
+        if (reason == null) {
+            if (delta.lengthSqr() == 0) return;
+            Flight updated = new Flight(player, old.level, player.position(), player.getBoundingBox(), old.start, old.velocity);
+            if (updated.clearPath()) {
+                kb.store(player, updated);
+                return;
             }
-        } else if (delta.lengthSqr() > 0) {
-            Flight updated = new Flight(player, old.level, player.position(), player.getBoundingBox(), old.start, old.velocity, old.second);
-            kb.store(player, updated.clearPath() ? updated : null);
+            reason = "obstacle";
+        }
+        kb.store(player, null);
+        if (DuelTrace.duelActive(player)) {
+            DuelTrace.event(player, null, "kb_reconcile", "age", age, "reason", reason,
+                    "dx", delta.x, "dy", delta.y, "dz", delta.z);
         }
     }
 
-    static boolean acknowledged(Vec3 delta, Vec3 impulse) {
-        return delta.lengthSqr() > 0.36 || delta.y > 0.08
-                || delta.x * impulse.x + delta.z * impulse.z >= impulse.horizontalDistanceSqr() * 0.65;
+    static String motionEnd(Vec3 delta, Vec3 impulse) {
+        // Walking and jumps can already be in flight. A normal first knockback step
+        // preserves the packet's quantized Y even when steering changes X and Z.
+        if (Math.abs(delta.y - impulse.y) <= 1.0e-6) return "confirmed";
+        // Abandon an ambiguous large step (e.g. a simultaneous sprint jump).
+        if (delta.lengthSqr() > MAX_PENDING_MOVE * MAX_PENDING_MOVE) return "large_move";
+        return null;
     }
 
-    private record Flight(ServerPlayer victim, ServerLevel level, Vec3 anchor, AABB box, int start, Vec3 velocity, Vec3 second) {
+    static boolean sameSize(AABB a, AABB b) {
+        // Subtracting translated box edges loses a few low bits, even on flat ground.
+        return Math.abs(a.getXsize() - b.getXsize()) <= SIZE_EPSILON
+                && Math.abs(a.getYsize() - b.getYsize()) <= SIZE_EPSILON
+                && Math.abs(a.getZsize() - b.getZsize()) <= SIZE_EPSILON;
+    }
+
+    private record Flight(ServerPlayer victim, ServerLevel level, Vec3 anchor, AABB box, int start, Vec3 velocity) {
         boolean clearPath() {
             // Conservative swept volume. No stepping through walls, low ceilings or unloaded chunks.
-            AABB path = box.expandTowards(velocity).minmax(box.expandTowards(second));
+            AABB path = box.expandTowards(velocity);
             return level.hasChunksAt(BlockPos.containing(path.minX, path.minY, path.minZ),
                     BlockPos.containing(path.maxX, path.maxY, path.maxZ))
                     && level.getWorldBorder().isWithinBounds(path) && level.noCollision(victim, path)
@@ -182,31 +198,26 @@ public final class DuelKnockback {
         }
 
         boolean valid(ServerPlayer player) {
-            return player == victim && player.level() == level && player.server.getTickCount() - start <= 2
-                    && ordinary(player) && player.getBoundingBox().getYsize() == box.getYsize()
-                    && player.getBoundingBox().getXsize() == box.getXsize();
-        }
-
-        Vec3 offset(ServerPlayer player) {
-            if (!valid(player) || !anchor.equals(player.position())) return Vec3.ZERO;
-            return switch (player.server.getTickCount() - start) {
-                case 1 -> velocity;
-                case 2 -> second;
-                default -> Vec3.ZERO; // includes reciprocal hits in the same tick
-            };
+            return player == victim && player.level() == level && ordinary(player)
+                    && sameSize(box, player.getBoundingBox());
         }
     }
 
-    private Vec3 offset(ServerPlayer player) {
+    private Vec3 offset(ServerPlayer player, int maxAge) {
         Flight f = flight(player);
-        return f == null ? Vec3.ZERO : f.offset(player);
+        if (f == null) return Vec3.ZERO;
+        int age = player.server.getTickCount() - f.start;
+        // Keep one step relative to the newest anchor. Never advance a second time
+        // or shift reciprocal attacks in the tick that generated the impulse.
+        if (age <= 0 || age > maxAge || !f.valid(player) || !f.anchor.equals(player.position())) return Vec3.ZERO;
+        return f.velocity;
     }
 
     public static Vec3 tracked(Entity entity, Vec3 actual) {
         if (selected == null || !(entity instanceof ServerPlayer player)) return actual;
         DuelKnockback kb = active(player);
         if (kb == null || !kb.session.live) return actual;
-        Vec3 shift = kb.offset(player);
+        Vec3 shift = kb.offset(player, TRACK_TICKS);
         return shift == Vec3.ZERO ? actual : actual.add(shift);
     }
 
@@ -214,8 +225,8 @@ public final class DuelKnockback {
         if (selected == null || !(attacker instanceof ServerPlayer sender) || !(target instanceof ServerPlayer victim)) return true;
         DuelKnockback kb = active(sender);
         if (kb == null || active(victim) != kb || sender == victim || sender.level() != victim.level()) return true;
-        Vec3 origin = kb.offset(sender);
-        Vec3 dest = kb.offset(victim);
+        Vec3 origin = kb.offset(sender, REACH_TICKS);
+        Vec3 dest = kb.offset(victim, REACH_TICKS);
         if (origin == Vec3.ZERO && dest == Vec3.ZERO) return true;
         AABB shifted = victim.getBoundingBox().move(dest.subtract(origin));
         boolean pass = sender.canInteractWithEntity(shifted, tolerance);

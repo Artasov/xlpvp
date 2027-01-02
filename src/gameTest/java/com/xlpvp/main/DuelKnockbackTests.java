@@ -12,6 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -19,6 +20,26 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("xlpvp")
 @PrefixGameTestTemplate(false)
 public final class DuelKnockbackTests {
+    @GameTest(template = "empty", batch = "duel_knockback")
+    public static void distinguishOldMovementFromTheFirstImpulse(GameTestHelper test) {
+        double radius = 0.6F / 2;
+        AABB first = new AABB(7.44 - radius, 0, -radius, 7.44 + radius, 1.8, radius);
+        AABB next = new AABB(7.81 - radius, 0, -radius, 7.81 + radius, 1.8, radius);
+        test.assertTrue(first.getXsize() != next.getXsize(), "Fixture must cross a floating-point boundary");
+        test.assertTrue(DuelKnockback.sameSize(first, next), "Subtraction noise ended the forecast");
+        test.assertTrue(!DuelKnockback.sameSize(first, next.contract(0, 0.3, 0)), "Pose change ignored");
+        test.assertTrue(!DuelKnockback.sameSize(first, next.inflate(0.02, 0, 0)), "Width change ignored");
+
+        Vec3 impulse = new Vec3(0.4, 0.36875, 0);
+        test.assertTrue(DuelKnockback.motionEnd(new Vec3(0.29, 0, 0), impulse) == null, "Walk mistaken for ACK");
+        test.assertTrue(DuelKnockback.motionEnd(new Vec3(0.36, 0.42, 0.25), impulse) == null, "Earlier jump mistaken for ACK");
+        test.assertTrue("confirmed".equals(DuelKnockback.motionEnd(new Vec3(0.3, 0.36875000001, 0.04), impulse)),
+                "Wire Y should match even with steering");
+        test.assertTrue("large_move".equals(DuelKnockback.motionEnd(new Vec3(0.64, 0.42, -0.14), impulse)),
+                "Large jump would apply the impulse twice");
+        test.succeed();
+    }
+
     // Selection and the PvP switch belong to the server. Keep all modes in one isolated batch.
     @GameTest(template = "empty", batch = "duel_knockback")
     public static void forecastTracksBothPlayersWithoutMovingThem(GameTestHelper test) {
@@ -47,7 +68,7 @@ public final class DuelKnockbackTests {
         final Vec3 origin;
         final VecDeltaCodec received = new VecDeltaCodec();
         ServerEntity tracker;
-        Vec3 target;
+        Vec3 target, firstStep;
         Runnable stop = () -> {};
 
         Duel(GameTestHelper test) {
@@ -111,6 +132,11 @@ public final class DuelKnockbackTests {
                 DuelKnockback.sent(b, a, new ClientboundSetEntityMotionPacket(a.getId(), new Vec3(-0.5, 0.4, 0)));
                 reach(true, "No penalty inside hit tick");
             } else {
+                if (age <= ackB) {
+                    test.assertTrue(b.trackingPosition().equals(target.add(0.5, 0.4, 0)),
+                            "Tracker jumped before the response at age " + age);
+                    checkTracker();
+                }
                 if (age == ackA) a.setPos(origin.add(-0.5, 0.4, 0));
                 if (age == ackB) b.setPos(target.add(0.5, 0.4, 0));
                 DuelKnockback.moved(a);
@@ -121,8 +147,8 @@ public final class DuelKnockbackTests {
                             && a.trackingPosition().x == origin.x - 0.5, "Asymmetric first step");
                     reach(false, "Combined offsets");
                 }
-                if (age >= ackA || age > 2) test.assertTrue(a.trackingPosition().equals(a.position()), "Double A impulse");
-                if (age >= ackB || age > 2) test.assertTrue(b.trackingPosition().equals(b.position()), "Double B impulse");
+                test.assertTrue(a.trackingPosition().equals(origin.add(-0.5, 0.4, 0)), "A impulse lost or doubled");
+                test.assertTrue(b.trackingPosition().equals(target.add(0.5, 0.4, 0)), "B impulse lost or doubled");
             }
             checkTracker();
         }
@@ -158,6 +184,7 @@ public final class DuelKnockbackTests {
                 }
                 case 1 -> {
                     Vec3 velocity = b.getDeltaMovement();
+                    firstStep = b.trackingPosition();
                     Vec3 shift = b.trackingPosition().subtract(target);
                     test.assertTrue(shift.x > 0.7 && shift.y > 0.4, "Missing final sprint impulse " + shift);
                     var absolute = new ClientboundTeleportEntityPacket(b);
@@ -170,12 +197,13 @@ public final class DuelKnockbackTests {
                     test.assertTrue(a.getHealth() == hp, "Projected attacker reached a distant player");
                 }
                 case 2 -> {
-                    test.assertTrue(b.trackingPosition().x > target.x + 0.8 && b.position().equals(target),
-                            "Missing second step or real movement");
-                    reach(false, "Second step");
+                    test.assertTrue(b.trackingPosition().equals(firstStep) && b.position().equals(target),
+                            "Advanced beyond the first step");
+                    reach(false, "Last projected reach tick");
                 }
                 case 3 -> {
-                    ordinary("Expired forecast");
+                    test.assertTrue(b.trackingPosition().equals(firstStep), "Returned to the old position before ACK");
+                    reach(true, "Visual hold must not extend the range gate");
                     float hp = a.getHealth();
                     b.connection.handleInteract(ServerboundInteractPacket.createAttackPacket(a, false));
                     test.assertTrue(a.getHealth() < hp, "Return attack failed after expiry");
@@ -233,10 +261,43 @@ public final class DuelKnockbackTests {
                 }
                 case 10 -> {
                     ordinary("Wall");
+                    place(2.1);
+                    send(0.4);
+                }
+                case 11 -> {
+                    // A walk already in flight moves the anchor without extending the deadline.
+                    b.setPos(target.add(0.29, 0, 0));
+                    DuelKnockback.moved(b);
+                    test.assertTrue(b.trackingPosition().equals(b.position().add(0.4, 0.4, 0)), "Lost moving anchor");
+                }
+                case 12, 13, 14 -> {
+                    test.assertTrue(b.trackingPosition().equals(b.position().add(0.4, 0.4, 0)), "Drifting visual hold");
+                }
+                case 15 -> {
+                    ordinary("Missing response exceeded four ticks");
+                    place(1.7);
+                    send(0.8);
+                }
+                case 16 -> {
+                    var wall = b.blockPosition().east();
+                    test.assertTrue(b.trackingPosition().x > target.x, "Missing projection before new obstacle");
+                    test.getLevel().setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
+                    try {
+                        b.setPos(target.add(0.01, 0, 0));
+                        DuelKnockback.moved(b);
+                        ordinary("Obstacle during pending movement");
+                    } finally {
+                        test.getLevel().removeBlock(wall, false);
+                    }
+                    send(0.4);
+                    send(0);
+                }
+                case 17 -> {
+                    ordinary("Rejected new impulse left stale state");
                 }
                 default -> {
-                    playback(tick - 11);
-                    if (tick == 34) return false;
+                    playback(tick - 18);
+                    if (tick == 41) return false;
                 }
             }
             return true;
