@@ -33,6 +33,9 @@ public final class ClassicPvpHandler {
     // Same tolerance as ServerGamePacketListenerImpl.handleInteract in 1.21.1.
     public static final double PACKET_RANGE_TOLERANCE = 1.0D;
     private static final long OLD_PVP_HIT_LOCK_TICKS = 10L;
+    private static final int COMBO_HIT_LOCK_TICKS = 3;
+    // With gravity 0.08 and drag 0.98 this loses ~0.004 blocks over three ticks.
+    private static final double COMBO_REPEAT_LIFT = 0.078;
 
     @SubscribeEvent
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent e) {
@@ -200,10 +203,14 @@ public final class ClassicPvpHandler {
     }
 
     static void traceHitLock(Player attacker, Player target, String event) {
+        traceHitLock(attacker, target, event, OLD_PVP_HIT_LOCK_TICKS);
+    }
+
+    private static void traceHitLock(Player attacker, Player target, String event, long ticks) {
         if (DuelTrace.pair(attacker, target)) {
             Long last = LAST_PVP_HIT.get(target.getUUID());
             DuelTrace.event(attacker, target, event, "reason", "hit_lock", "lastHitTick", last,
-                    "lockTicks", OLD_PVP_HIT_LOCK_TICKS);
+                    "lockTicks", ticks);
         }
     }
 
@@ -247,7 +254,7 @@ public final class ClassicPvpHandler {
             attack.duel.hit.accept(attacker.getUUID(), attack.distance);
             if (attack.duel.combo()) {
                 // Vanilla checks invulnerableTime > 10. Only shorten it following a successful combo melee.
-                attack.target.invulnerableTime = Math.min(13, attack.target.invulnerableTime);
+                attack.target.invulnerableTime = Math.min(10 + COMBO_HIT_LOCK_TICKS, attack.target.invulnerableTime);
                 markClassicPvpHit(attack.target);
                 return;
             }
@@ -282,9 +289,10 @@ public final class ClassicPvpHandler {
         }
         if (!(e.getTarget() instanceof Player target)) return;
         DuelFeedback.Pair duel = DuelFeedback.pair(attacker, target);
-        if (isHitLocked(target, duel != null && duel.combo() ? 3 : OLD_PVP_HIT_LOCK_TICKS)) {
-            if (DuelFeedback.pair(attacker, target) != null) DuelFeedback.signal(attacker, "protected");
-            traceHitLock(attacker, target, "melee_rejected");
+        long lockTicks = duel != null && duel.combo() ? COMBO_HIT_LOCK_TICKS : OLD_PVP_HIT_LOCK_TICKS;
+        if (isHitLocked(target, lockTicks)) {
+            if (duel != null) DuelFeedback.signal(attacker, "protected");
+            traceHitLock(attacker, target, "melee_rejected", lockTicks);
             e.setCanceled(true);
         }
     }
@@ -310,9 +318,12 @@ public final class ClassicPvpHandler {
             Vec3 axis = knockback.duel.axis(knockback.attacker, knockback.target);
             victim.hasImpulse = true;
             Vec3 prior = victim.getDeltaMovement();
-            victim.setDeltaMovement(knockback.duel.combo()
-                    ? comboImpulse(prior, axis, knockback.strong)
-                    : duelImpulse(prior, axis, strength));
+            if (knockback.duel.combo()) {
+                boolean repeat = knockback.duel.recordComboHit(victim.getUUID(), getServerTick(knockback.target));
+                victim.setDeltaMovement(comboImpulse(prior, axis, knockback.strong, repeat));
+            } else {
+                victim.setDeltaMovement(duelImpulse(prior, axis, strength));
+            }
             victim.hurtMarked = true;
             if (DuelTrace.pair(knockback.attacker, victim)) {
                 traceVelocity(knockback.attacker, victim, "melee_base_impulse", victim.getDeltaMovement());
@@ -355,11 +366,11 @@ public final class ClassicPvpHandler {
         if (DuelTrace.pair(attacker, target)) traceVelocity(attacker, target, "training_punch", impulse);
     }
 
-    // A new hit can arrive after just three ticks. Keep the sprint bonus horizontal
-    // and limit how much upward velocity carries over into the next hit.
-    static Vec3 comboImpulse(Vec3 movement, Vec3 axis, boolean strong) {
+    // At the next hit the server may still see a grounded target or a jump, depending on packet timing.
+    // Keep the original opening lift, but never feed that stale velocity back into the series.
+    static Vec3 comboImpulse(Vec3 movement, Vec3 axis, boolean strong, boolean repeat) {
         Vec3 push = duelImpulse(movement, axis, strong ? 0.295 : 0.23);
-        double lift = 0.78 * Math.clamp(0.265 + movement.y * 0.32, 0.16, 0.32);
+        double lift = repeat ? COMBO_REPEAT_LIFT : 0.78 * Math.clamp(0.265 + movement.y * 0.32, 0.16, 0.32);
         return new Vec3(push.x, lift, push.z);
     }
 

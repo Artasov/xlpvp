@@ -48,12 +48,24 @@ public final class DuelFeedback {
     }
 
     static final class Pair {
+        // Even the strongest opening lift (0.2496) falls back to its starting height within eight ticks.
+        private static final long COMBO_RESET_TICKS = 8;
         private final UUID a, b;
+        private long lastImpulseA = -1, lastImpulseB = -1;
         private String kit = "";
         private boolean decided;
         private long nextTouch;
 
         boolean combo() { return kit.equals("COMBO"); }
+
+        // Called only for the accepted base impulse. A return hit must not reset the other player's series.
+        boolean recordComboHit(UUID victim, long now) {
+            boolean first = a.equals(victim);
+            long previous = first ? lastImpulseA : lastImpulseB;
+            if (first) lastImpulseA = now;
+            else lastImpulseB = now;
+            return previous >= 0 && now >= previous && now - previous < COMBO_RESET_TICKS;
+        }
 
         // Drills bypass damage. Only the trainer can punch in Rod, after the usual reach and visibility checks.
         boolean handleHands(Player actor, Player target) {

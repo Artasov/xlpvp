@@ -1,6 +1,7 @@
 package com.xlpvp.main;
 
 import java.util.ArrayList;
+import java.util.UUID;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.game.ServerboundInteractPacket;
@@ -32,18 +33,57 @@ public final class CombatLabTests {
     }
 
     @GameTest(template = "empty")
+    public static void comboTradeWithDelayedMovement(GameTestHelper test) {
+        Vec3 axis = new Vec3(1, 0, 0);
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID();
+        var pair = new DuelFeedback.Pair(a, b, (id, s) -> {}, (id, d) -> {});
+        test.assertTrue(!pair.recordComboHit(a, 100) && !pair.recordComboHit(b, 100),
+                "An opening trade must give both players their first lift");
+        // Same opening hit. Only one player's movement packet arrived before the next trade.
+        Vec3 rising = ClassicPvpHandler.comboImpulse(new Vec3(0, 0.3332, 0), axis, false, pair.recordComboHit(a, 103));
+        Vec3 grounded = ClassicPvpHandler.comboImpulse(new Vec3(0, -0.0784, 0), axis.reverse(), false, pair.recordComboHit(b, 103));
+        test.assertTrue(rising.y == grounded.y && rising.y > 0,
+                "Movement packet timing changed repeat lift: " + rising.y + " vs " + grounded.y);
+        test.assertTrue(pair.recordComboHit(a, 110) && !pair.recordComboHit(b, 111),
+                "Only the player with an eight-tick break should get a new opening lift");
+        var next = new DuelFeedback.Pair(a, b, (id, s) -> {}, (id, d) -> {});
+        test.assertTrue(!next.recordComboHit(a, 113), "Combo carried into next duel");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void comboDoesNotClimb(GameTestHelper test) {
+        Vec3 axis = new Vec3(1, 0, 0);
+        for (int[] cadence : new int[][]{{3, 3}, {2, 4}, {4, 2}}) {
+            double height = 0;
+            for (int hit = 0; hit < 24; hit++) {
+                Vec3 push = ClassicPvpHandler.comboImpulse(new Vec3(0, -1, 0), axis, hit % 2 == 0, true);
+                double vy = (int) (push.y * 8000) / 8000.0;
+                for (int tick = 0; tick < cadence[hit % 2]; tick++) {
+                    height = Math.max(0, height + vy);
+                    test.assertTrue(height < 0.2, "Repeat hits lifted the player by " + height);
+                    vy = (vy - 0.08) * 0.98;
+                }
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
     public static void comboKeepsHorizontalPressure(GameTestHelper test) {
         Vec3 axis = new Vec3(3, 0, 4);
         Vec3 moving = new Vec3(0.08, -0.1, -0.06);
-        Vec3 hit = ClassicPvpHandler.comboImpulse(moving, axis, false);
+        Vec3 hit = ClassicPvpHandler.comboImpulse(moving, axis, false, false);
         test.assertTrue(hit.distanceTo(new Vec3(0.178, 0.18174, 0.154)) < 1e-6, "Combo lost strafe or fall carry");
         for (boolean sprint : new boolean[]{false, true}) {
-            Vec3 falling = ClassicPvpHandler.comboImpulse(new Vec3(0, -1, 0), axis, sprint);
+            Vec3 falling = ClassicPvpHandler.comboImpulse(new Vec3(0, -1, 0), axis, sprint, false);
             test.assertTrue(Math.abs(falling.y - 0.1248) < 1e-6, "Unexpected combo lift when falling");
             Vec3 velocity = Vec3.ZERO;
             for (int i = 0; i < 12; i++) {
-                double expectedLift = Math.clamp(0.2067 + 0.2496 * velocity.y, 0.1248, 0.2496);
-                velocity = ClassicPvpHandler.comboImpulse(velocity, axis, sprint);
+                double expectedLift = i == 0 ? 0.2067 : 0.078;
+                Vec3 horizontal = ClassicPvpHandler.duelImpulse(velocity, axis, sprint ? 0.295 : 0.23);
+                velocity = ClassicPvpHandler.comboImpulse(velocity, axis, sprint, i > 0);
+                test.assertTrue(velocity.subtract(horizontal).horizontalDistance() < 1e-6, "Horizontal combo drift");
                 test.assertTrue(Math.abs(velocity.y - expectedLift) < 1e-6, "Unexpected lift during combo");
                 test.assertTrue(velocity.horizontalDistance() > velocity.y, "Combo became mostly vertical");
                 for (int tick = 0; tick < 3; tick++) {
