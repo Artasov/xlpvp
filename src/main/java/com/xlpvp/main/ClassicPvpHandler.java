@@ -34,8 +34,6 @@ public final class ClassicPvpHandler {
     public static final double PACKET_RANGE_TOLERANCE = 1.0D;
     private static final long OLD_PVP_HIT_LOCK_TICKS = 10L;
     private static final int COMBO_HIT_LOCK_TICKS = 3;
-    // With gravity 0.08 and drag 0.98 this loses ~0.004 blocks over three ticks.
-    private static final double COMBO_REPEAT_LIFT = 0.078;
 
     @SubscribeEvent
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent e) {
@@ -319,8 +317,8 @@ public final class ClassicPvpHandler {
             victim.hasImpulse = true;
             Vec3 prior = victim.getDeltaMovement();
             if (knockback.duel.combo()) {
-                boolean repeat = knockback.duel.recordComboHit(victim.getUUID(), getServerTick(knockback.target));
-                victim.setDeltaMovement(comboImpulse(prior, axis, knockback.strong, repeat));
+                double lift = knockback.duel.comboLift(victim.getUUID(), getServerTick(knockback.target), victim.getY());
+                victim.setDeltaMovement(comboImpulse(prior, axis, knockback.strong, lift));
             } else {
                 victim.setDeltaMovement(duelImpulse(prior, axis, strength));
             }
@@ -366,11 +364,8 @@ public final class ClassicPvpHandler {
         if (DuelTrace.pair(attacker, target)) traceVelocity(attacker, target, "training_punch", impulse);
     }
 
-    // At the next hit the server may still see a grounded target or a jump, depending on packet timing.
-    // Keep the original opening lift, but never feed that stale velocity back into the series.
-    static Vec3 comboImpulse(Vec3 movement, Vec3 axis, boolean strong, boolean repeat) {
+    static Vec3 comboImpulse(Vec3 movement, Vec3 axis, boolean strong, double lift) {
         Vec3 push = duelImpulse(movement, axis, strong ? 0.295 : 0.23);
-        double lift = repeat ? COMBO_REPEAT_LIFT : 0.78 * Math.clamp(0.265 + movement.y * 0.32, 0.16, 0.32);
         return new Vec3(push.x, lift, push.z);
     }
 

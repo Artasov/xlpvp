@@ -33,39 +33,84 @@ public final class CombatLabTests {
     }
 
     @GameTest(template = "empty")
+    public static void comboSustainsFlight(GameTestHelper test) {
+        // Server hit offsets from two opposite directions of a duel and a fast three-tick chain.
+        for (int[] hits : new int[][]{
+                {0, 7, 10, 14, 17, 20, 23, 27, 33, 37, 40, 43, 47, 50, 53, 57, 60, 63, 67, 70, 75, 78, 86, 89, 92, 96},
+                {0, 4, 7, 12, 15, 18, 23, 26, 29, 34, 38, 45},
+                {0, 3, 6, 9, 12, 15, 19, 22, 25, 28, 31, 34}}) {
+            double[] reference = replayFlight(test, hits, 0, 0);
+            for (int delay = 1; delay <= 4; delay++) {
+                test.assertTrue(java.util.Arrays.equals(reference, replayFlight(test, hits, delay, 0)),
+                        "Movement delay changed COMBO impulses at " + delay + " ticks");
+            }
+        }
+        test.succeed();
+    }
+
+    private static double[] replayFlight(GameTestHelper test, int[] hits, int delay, int jitter) {
+        UUID victim = UUID.randomUUID();
+        var pair = new DuelFeedback.Pair(victim, UUID.randomUUID(), (id, s) -> {}, (id, d) -> {});
+        double[] heights = new double[hits[hits.length - 1] + 4];
+        double[] impulses = new double[hits.length];
+        int flying = 0;
+        for (int i = 0; i < hits.length; i++) {
+            int tick = hits[i];
+            double seen = heights[Math.max(0, tick - delay)];
+            Vec3 movement = new Vec3(0, seen == 0 ? -0.0784 : 0.3332, 0);
+            double lift = pair.comboLift(victim, tick, 111 + seen);
+            Vec3 push = ClassicPvpHandler.comboImpulse(movement, new Vec3(1, 0, 0), false, lift);
+            impulses[i] = push.y;
+            double vy = (int) (push.y * 8000) / 8000.0;
+            int start = tick + (i % 2) * jitter;
+            int end = i + 1 < hits.length ? hits[i + 1] + ((i + 1) % 2) * jitter : heights.length - 1;
+            for (int t = start; t < end; t++) {
+                if (Math.abs(vy) < 0.003) vy = 0;
+                heights[t + 1] = Math.max(0, heights[t] + vy);
+                if (heights[t + 1] > 0.5) flying++;
+                test.assertTrue(heights[t + 1] < 1.6, "COMBO ran away at tick " + t);
+                vy = (vy - 0.08) * 0.98;
+            }
+        }
+        test.assertTrue(flying >= (heights.length - 1) * 0.7, "Only " + flying + " ticks above half a block");
+        return impulses;
+    }
+
+    @GameTest(template = "empty")
     public static void comboTradeWithDelayedMovement(GameTestHelper test) {
         Vec3 axis = new Vec3(1, 0, 0);
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();
         var pair = new DuelFeedback.Pair(a, b, (id, s) -> {}, (id, d) -> {});
-        test.assertTrue(!pair.recordComboHit(a, 100) && !pair.recordComboHit(b, 100),
+        test.assertTrue(pair.comboLift(a, 100, 105) == 0.22 && pair.comboLift(b, 100, 105) == 0.22,
                 "An opening trade must give both players their first lift");
         // Same opening hit. Only one player's movement packet arrived before the next trade.
-        Vec3 rising = ClassicPvpHandler.comboImpulse(new Vec3(0, 0.3332, 0), axis, false, pair.recordComboHit(a, 103));
-        Vec3 grounded = ClassicPvpHandler.comboImpulse(new Vec3(0, -0.0784, 0), axis.reverse(), false, pair.recordComboHit(b, 103));
+        Vec3 rising = ClassicPvpHandler.comboImpulse(new Vec3(0, 0.3332, 0), axis, false, pair.comboLift(a, 103, 105.22));
+        Vec3 grounded = ClassicPvpHandler.comboImpulse(new Vec3(0, -0.0784, 0), axis.reverse(), false,
+                pair.comboLift(b, 103, 105));
         test.assertTrue(rising.y == grounded.y && rising.y > 0,
                 "Movement packet timing changed repeat lift: " + rising.y + " vs " + grounded.y);
-        test.assertTrue(pair.recordComboHit(a, 110) && !pair.recordComboHit(b, 111),
+        test.assertTrue(pair.comboLift(a, 106, 105.6) < rising.y && pair.comboLift(b, 111, 105) == 0.22,
                 "Only the player with an eight-tick break should get a new opening lift");
         var next = new DuelFeedback.Pair(a, b, (id, s) -> {}, (id, d) -> {});
-        test.assertTrue(!next.recordComboHit(a, 113), "Combo carried into next duel");
+        test.assertTrue(next.comboLift(a, 109, 105.7) == 0.22, "Combo carried into next duel");
         test.succeed();
     }
 
     @GameTest(template = "empty")
-    public static void comboDoesNotClimb(GameTestHelper test) {
-        Vec3 axis = new Vec3(1, 0, 0);
-        for (int[] cadence : new int[][]{{3, 3}, {2, 4}, {4, 2}}) {
-            double height = 0;
-            for (int hit = 0; hit < 24; hit++) {
-                Vec3 push = ClassicPvpHandler.comboImpulse(new Vec3(0, -1, 0), axis, hit % 2 == 0, true);
-                double vy = (int) (push.y * 8000) / 8000.0;
-                for (int tick = 0; tick < cadence[hit % 2]; tick++) {
-                    height = Math.max(0, height + vy);
-                    test.assertTrue(height < 0.2, "Repeat hits lifted the player by " + height);
-                    vy = (vy - 0.08) * 0.98;
-                }
+    public static void comboStaysBoundedWithJitter(GameTestHelper test) {
+        int[] hits = new int[60];
+        for (int interval = 3; interval <= 5; interval++) {
+            for (int i = 0; i < hits.length; i++) hits[i] = i * interval;
+            replayFlight(test, hits, 3, 0);
+            if (interval == 3) {
+                // Three server ticks per hit, but alternating two and four client steps.
+                replayFlight(test, hits, 3, 1);
+                replayFlight(test, hits, 3, -1);
             }
         }
+        // Three and five server ticks alternating, four steps per hit on the client.
+        for (int i = 0; i < hits.length; i++) hits[i] = i * 4 - i % 2;
+        replayFlight(test, hits, 3, 1);
         test.succeed();
     }
 
@@ -73,16 +118,15 @@ public final class CombatLabTests {
     public static void comboKeepsHorizontalPressure(GameTestHelper test) {
         Vec3 axis = new Vec3(3, 0, 4);
         Vec3 moving = new Vec3(0.08, -0.1, -0.06);
-        Vec3 hit = ClassicPvpHandler.comboImpulse(moving, axis, false, false);
-        test.assertTrue(hit.distanceTo(new Vec3(0.178, 0.18174, 0.154)) < 1e-6, "Combo lost strafe or fall carry");
+        Vec3 hit = ClassicPvpHandler.comboImpulse(moving, axis, false, 0.22);
+        test.assertTrue(hit.distanceTo(new Vec3(0.178, 0.22, 0.154)) < 1e-6, "Combo lost strafe or lift");
         for (boolean sprint : new boolean[]{false, true}) {
-            Vec3 falling = ClassicPvpHandler.comboImpulse(new Vec3(0, -1, 0), axis, sprint, false);
-            test.assertTrue(Math.abs(falling.y - 0.1248) < 1e-6, "Unexpected combo lift when falling");
-            Vec3 velocity = Vec3.ZERO;
+            Vec3 velocity = new Vec3(0, -1, 0);
+            ComboFlight flight = new ComboFlight();
             for (int i = 0; i < 12; i++) {
-                double expectedLift = i == 0 ? 0.2067 : 0.078;
+                double expectedLift = flight.hit(i * 3, 105);
                 Vec3 horizontal = ClassicPvpHandler.duelImpulse(velocity, axis, sprint ? 0.295 : 0.23);
-                velocity = ClassicPvpHandler.comboImpulse(velocity, axis, sprint, i > 0);
+                velocity = ClassicPvpHandler.comboImpulse(velocity, axis, sprint, expectedLift);
                 test.assertTrue(velocity.subtract(horizontal).horizontalDistance() < 1e-6, "Horizontal combo drift");
                 test.assertTrue(Math.abs(velocity.y - expectedLift) < 1e-6, "Unexpected lift during combo");
                 test.assertTrue(velocity.horizontalDistance() > velocity.y, "Combo became mostly vertical");

@@ -77,7 +77,7 @@ public final class SprintHitGameTests {
         b.setDeltaMovement(Vec3.ZERO);
         a.attack(b);
         float hp = b.getHealth();
-        test.assertTrue(b.getDeltaMovement().distanceTo(new Vec3(0.23, 0.2067, 0)) < 1e-6,
+        test.assertTrue(b.getDeltaMovement().distanceTo(new Vec3(0.23, 0.22, 0)) < 1e-6,
                 "Unexpected opening combo impulse " + b.getDeltaMovement());
         test.runAfterDelay(2, () -> {
             b.tick();
@@ -93,7 +93,7 @@ public final class SprintHitGameTests {
             a.setSprinting(true);
             a.attack(b);
             finish.run();
-            test.assertTrue(b.getHealth() < hp && b.getDeltaMovement().distanceTo(new Vec3(0.295, 0.078, 0)) < 1e-6,
+            test.assertTrue(b.getHealth() < hp && b.getDeltaMovement().distanceTo(new Vec3(0.295, 0.19627904, 0)) < 1e-6,
                     "Unexpected sprint combo on third tick, hp=" + b.getHealth() + ", velocity=" + b.getDeltaMovement());
             test.assertTrue(ClassicPvpHandler.isClassicPvpHitLocked(b), "Normal protection lost");
             test.succeed();
