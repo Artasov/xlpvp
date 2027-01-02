@@ -132,8 +132,12 @@ public final class ClassicPvpHandler {
                     "usingItem", attacker.isUsingItem(), "weapon", attacker.getMainHandItem().getItem().toString(),
                     "attackStrength", attacker.getAttackStrengthScale(0.5F), "targetInvulnerableTicks", target.invulnerableTime);
         }
-        if (target instanceof LivingEntity livingTarget && !canReachClassicTarget(attacker, livingTarget)) {
-            if (traced) DuelTrace.event(attacker, target, "melee_rejected", "reason", "reach");
+        String rejection = target instanceof LivingEntity livingTarget ? rangeRejection(attacker, livingTarget, traced) : null;
+        // Preserve normal cancellation and feedback for packets already covered by the damage cooldown.
+        if ("predicted_reach".equals(rejection) && target instanceof Player player
+                && (attacker.isUsingItem() || isClassicPvpHitLocked(player))) rejection = null;
+        if (rejection != null) {
+            if (traced) DuelTrace.event(attacker, target, "melee_rejected", "reason", rejection);
             return;
         }
         if (!attacker.level().isClientSide() && target instanceof Player player) {
@@ -161,7 +165,13 @@ public final class ClassicPvpHandler {
     }
 
     public static boolean canReachClassicTarget(Player player, LivingEntity target) {
-        return player.canInteractWithEntity(target.getBoundingBox(), reachTolerance(player, target));
+        return rangeRejection(player, target, false) == null;
+    }
+
+    private static String rangeRejection(Player player, LivingEntity target, boolean trace) {
+        double tolerance = reachTolerance(player, target);
+        if (!player.canInteractWithEntity(target.getBoundingBox(), tolerance)) return "reach";
+        return DuelKnockback.allowed(player, target, tolerance, trace) ? null : "predicted_reach";
     }
 
     private static double reachTolerance(Player attacker, Entity target) {
@@ -240,6 +250,7 @@ public final class ClassicPvpHandler {
     public static void onSuccessfulAttack(Player attacker, Entity target, float weaponKnockback) {
         AttackKnockback attack = CURRENT_ATTACK.get();
         if (attack == null || attack.attacker != attacker || attack.target != target || attacker.level().isClientSide()) return;
+        boolean appliedBaseImpulse = attack.skipNextKnockback;
         // Player.attack can request a second vanilla knockback after the damage impulse.
         attack.skipNextKnockback = true;
         if (attack.strong) {
@@ -262,7 +273,11 @@ public final class ClassicPvpHandler {
             DuelTrace.event(attacker, target, "melee_accepted", "sprintBonus", attack.strong,
                     "weaponKnockback", weaponKnockback, "extraStrengthRequested", extra);
         }
-        if (extra <= 0) return;
+        if (extra <= 0) {
+            // During pearl immunity, stronger damage can land without a LivingKnockBackEvent.
+            if (attack.duel != null && !appliedBaseImpulse) markClassicPvpHit(attack.target);
+            return;
+        }
         double factor = impulseFactor(attack.target);
 
         double yaw = Math.toRadians(attacker.getYRot());

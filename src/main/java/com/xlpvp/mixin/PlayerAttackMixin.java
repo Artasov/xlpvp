@@ -5,6 +5,10 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.xlpvp.main.ClassicPvpHandler;
+import com.xlpvp.main.DuelKnockback;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import com.xlpvp.trace.DuelTrace;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -19,6 +23,15 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(Player.class)
 public abstract class PlayerAttackMixin {
+
+    @WrapOperation(method = "attack", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/server/network/ServerGamePacketListenerImpl;send(Lnet/minecraft/network/protocol/Packet;)V"))
+    private void xlpvp$sentKnockback(ServerGamePacketListenerImpl connection, Packet<?> packet, Operation<Void> send) {
+        send.call(connection, packet);
+        if (packet instanceof ClientboundSetEntityMotionPacket motion) {
+            DuelKnockback.sent((Player) (Object) this, connection.player, motion);
+        }
+    }
 
     @WrapMethod(method = "attack")
     private void xlpvp$classicAttack(Entity target, Operation<Void> original) {

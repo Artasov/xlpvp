@@ -22,6 +22,7 @@ public final class DuelFeedback {
     public static Runnable watch(UUID first, UUID second, BiConsumer<UUID, String> signal, ObjDoubleConsumer<UUID> hit, String kit) {
         Pair p = new Pair(first, second, signal, hit);
         p.kit = kit;
+        p.trial = DuelKnockback.begin(first, second, kit);
         if (first.equals(second) || PAIRS.putIfAbsent(first, p) != null) throw new IllegalStateException("Already playing");
         if (PAIRS.putIfAbsent(second, p) != null) {
             PAIRS.remove(first, p);
@@ -47,7 +48,13 @@ public final class DuelFeedback {
         return p != null && p.opponent(player.getUUID()).equals(target.getUUID()) ? p : null;
     }
 
+    static DuelKnockback trial(UUID id) {
+        Pair p = PAIRS.get(id);
+        return p == null ? null : p.trial;
+    }
+
     static final class Pair {
+        private DuelKnockback trial;
         private final UUID a, b;
         private final ComboFlight flightA = new ComboFlight(), flightB = new ComboFlight();
         private String kit = "";

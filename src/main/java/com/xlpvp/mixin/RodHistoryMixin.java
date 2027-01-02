@@ -1,6 +1,8 @@
 package com.xlpvp.mixin;
 
 import com.xlpvp.main.RodLagCompensation;
+import com.xlpvp.main.DuelKnockback;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import org.spongepowered.asm.mixin.Mixin;
@@ -24,5 +26,11 @@ public abstract class RodHistoryMixin implements RodLagCompensation.Holder {
     @Inject(method = "teleport(DDDFFLjava/util/Set;)V", at = @At("HEAD"))
     private void xlpvp$resetRodHistory(CallbackInfo ci) {
         xlpvp$history.reset(player);
+        DuelKnockback.reset(player);
+    }
+
+    @Inject(method = "handleMovePlayer", at = @At("RETURN"))
+    private void xlpvp$reconcile(ServerboundMovePlayerPacket packet, CallbackInfo ci) {
+        if (packet.hasPosition()) DuelKnockback.moved(player);
     }
 }

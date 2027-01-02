@@ -113,7 +113,7 @@ public final class FishingRodKnockbackHandler {
             target.hurtMarked = true;
         }
         Vec3 sentMotion = target.getDeltaMovement();
-        sendMotionNow(target, oldMovement);
+        sendMotionNow(target, oldMovement, owner);
         if (DuelFeedback.pair(owner, target) != null) DuelFeedback.signal(owner, "rod");
         if (traced) {
             DuelTrace.event(owner, target, "rod_motion_sent", "hook", hook.getId(),
@@ -146,14 +146,20 @@ public final class FishingRodKnockbackHandler {
     }
 
     static void sendMotionNow(Entity target, Vec3 oldMovement) {
+        sendMotionNow(target, oldMovement, null);
+    }
+
+    private static void sendMotionNow(Entity target, Vec3 oldMovement, Player rodOwner) {
         if (!(target.level() instanceof ServerLevel serverLevel)) {
             return;
         }
 
         if (target instanceof ServerPlayer serverPlayer) {
-            serverPlayer.connection.send(new ClientboundSetEntityMotionPacket(target));
+            var packet = new ClientboundSetEntityMotionPacket(target);
+            serverPlayer.connection.send(packet);
             target.hurtMarked = false;
             target.setDeltaMovement(oldMovement);
+            if (rodOwner != null) DuelKnockback.sent(rodOwner, serverPlayer, packet);
             return;
         }
 
